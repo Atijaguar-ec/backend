@@ -6,10 +6,10 @@
 >
 > Este documento cubre lo **común** a ambas empresas (stack, convenciones de
 > naming, reglas de migraciones). Para infraestructura y despliegue específicos
-> de cada una, ver:
-> - `backend/scripts/fortaleza/agent-context.md` (Jenkins, servidores ESPAM/CEDIA)
-> - `backend/scripts/unocace/agent-context.md` (GitHub Actions, servidor staging UNOCACE)
-> - `ina-docs/despliegue/matriz-fortaleza-unocace.md` (qué difiere entre ambas)
+> de cada una, consultar directamente dentro de este repositorio:
+> - [`AGENTS.md`](AGENTS.md) (invariantes rápidas de PostgreSQL 16, Flyway, Keycloak y cacao)
+> - [`scripts/install/inatrace-install.sh`](scripts/install/inatrace-install.sh) (despliegue estándar en 8 fases y plantillas en `scripts/install/templates/`)
+> - [`ci/fortaleza/README_POSTGRES_UPGRADE.md`](ci/fortaleza/README_POSTGRES_UPGRADE.md) y [`ci/fortaleza/docker-compose.yml`](ci/fortaleza/docker-compose.yml) (operación PostgreSQL 16 y despliegue Fortaleza)
 
 ---
 
@@ -1893,3 +1893,5 @@ El consumo y administración de tableros de Apache Superset 6.0.0 en Fortaleza d
 - **Trampa resuelta:** `ci/Jenkinsfile` despliega staging con `SPRING_PROFILES_ACTIVE=staging` (no `fortaleza`) y levanta el contenedor desde `ci/fortaleza/docker-compose.yml`. Sin passthrough en el compose, `application-fortaleza.properties` nunca entraba en vigor y `/api/bi/guest-token` respondía `503`.
 - **Regla vigente:** `ci/fortaleza/docker-compose.yml` reenvía todas las variables `INATRACE_BI_SUPERSET_*` a `inatrace-backend`. En staging (`FORTALEZA_ENV == 'test'`), `ci/Jenkinsfile` inyecta los defaults no secretos (incluido `INATRACE_BI_SUPERSET_INTERNAL_URL=http://inatrace-bi-superset-fortaleza:8088/bi` con el sufijo `/bi`); solo `INATRACE_BI_SUPERSET_SERVICE_PASSWORD` debe residir en el secreto `fortaleza-env-staging` de Jenkins. En producción queda fail-closed si no se configuran URL interna y contraseña.
 - **Pruebas:** `BiReportsServiceTest`, `BiReportsControllerSecurityTest`, `SupersetClientResilienceTest`, `CompanyApiToolsConfigurationMergeTest` (incluidas en `mvn -B clean verify -Dspring.profiles.active=test -Djacoco.skip=false`).
+- **Archivo secreto `fortaleza-env-staging` (Secret file en Jenkins):** No se versiona en Git; una copia local sincronizada con `INATRACE_BI_SUPERSET_SERVICE_PASSWORD` se mantiene en `ci/fortaleza/fortaleza-env-staging.env` (`0600`), bloqueada en `.gitignore` mediante `**/*.env` y `ci/fortaleza/fortaleza-env-staging.env` para cargarse en *Jenkins → Credentials → `fortaleza-env-staging` → Update → Change File*.
+- **Copia runtime en servidor staging (`190.15.143.254`):** Reside en `/home/giz/inatrace-bi/fortaleza/superset/.be-staging-runtime.env` (`0600`). En refrescos de BD debe preservarse deteniendo e iniciando `inatrace-be` (`docker stop`/`start` sin recrear), o usarse con `--env-file ... up -d --no-deps --force-recreate inatrace-backend` si un `Deploy-Backend` previo sobrescribió el contenedor antes de actualizar la credencial en Jenkins.
