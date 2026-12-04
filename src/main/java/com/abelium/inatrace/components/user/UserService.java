@@ -247,34 +247,18 @@ public class UserService extends BaseService {
         user.setName(createUserRequest.name);
         user.setSurname(createUserRequest.surname);
         user.setLanguage(createUserRequest.language);
+        user.setStatus(UserStatus.ACTIVE);
         em.persist(user);
 
 		boolean isDemo = "DEMO".equals(env);
 
-		// If deployment environment is not 'DEMO', create confirmation email
 		if (!isDemo) {
-
-			Pair<ConfirmationToken, String> ctPair =
-					ConfirmationToken.create(user, ConfirmationTokenType.CONFIRM_EMAIL);
-			em.persist(ctPair.getLeft());
-
 			mailEngine.sendSimpleMailAsync(loginManagerMail, "", "New INATrace registration",
 					"",
 					"<p>New registration in INATrace system</p><br/>" +
-							"<p>  User's email: " + normalizedEmail + "</p><br/>" +
-							"<p>Please approve the registrant as soon as possible</p>"
+							"<p>  User's email: " + normalizedEmail + "</p>"
 			);
-
-			String htmlMail = notificationEngine.createEmailConfirmationEmail(createUserRequest.name,
-					createUserRequest.surname, emailConfirmationUrl + ctPair.getRight());
-			mailEngine.sendSimpleMailAsync(normalizedEmail, "",
-					"INATrace registration",
-					"",
-					htmlMail);
 		} else {
-
-			// In 'DEMO' environment, set the new user as ACTIVE and add it to the demo companies
-			user.setStatus(UserStatus.ACTIVE);
 
 			// Join the new user to all the active companies in the system
 			List<Company> companies = companyQueries.fetchAllActiveCompanies();
@@ -287,9 +271,9 @@ public class UserService extends BaseService {
 			});
 		}
 
-		// Sync with Keycloak using the user's chosen password (permanent, not temporary)
+		// Sync with Keycloak as immediately enabled and verified, using the user's chosen password
 		if (keycloakUserSyncService != null) {
-			keycloakUserSyncService.syncUserCreation(user, createUserRequest.password, isDemo, isDemo);
+			keycloakUserSyncService.syncUserCreation(user, createUserRequest.password, true, true);
 		}
 	}
 
@@ -477,7 +461,9 @@ public class UserService extends BaseService {
     
 
 	public void activateUser(User user) throws ApiException {
-		if (user.getStatus() != UserStatus.DEACTIVATED && user.getStatus() != UserStatus.CONFIRMED_EMAIL) {
+		if (user.getStatus() != UserStatus.DEACTIVATED
+				&& user.getStatus() != UserStatus.CONFIRMED_EMAIL
+				&& user.getStatus() != UserStatus.UNCONFIRMED) {
 			throw new ApiException(ApiStatus.INVALID_REQUEST, "Invalid user status");
 		}
 		user.setStatus(UserStatus.ACTIVE);
@@ -504,7 +490,9 @@ public class UserService extends BaseService {
 	
 
 	public void deactivateUser(User user) throws ApiException {
-		if (user.getStatus() != UserStatus.ACTIVE && user.getStatus() != UserStatus.CONFIRMED_EMAIL) {
+		if (user.getStatus() != UserStatus.ACTIVE
+				&& user.getStatus() != UserStatus.CONFIRMED_EMAIL
+				&& user.getStatus() != UserStatus.UNCONFIRMED) {
 			throw new ApiException(ApiStatus.INVALID_REQUEST, "Invalid user status");
 		}
 		if (user.getRole() == UserRole.SYSTEM_ADMIN) {
@@ -624,6 +612,7 @@ public class UserService extends BaseService {
 					}
 
 					break;
+				case UNCONFIRMED:
 				case CONFIRMED_EMAIL: actions.addAll(Arrays.asList(UserAction.DEACTIVATE_USER, UserAction.ACTIVATE_USER)); break;
 				case DEACTIVATED: actions.add(UserAction.ACTIVATE_USER); break;
 				default:

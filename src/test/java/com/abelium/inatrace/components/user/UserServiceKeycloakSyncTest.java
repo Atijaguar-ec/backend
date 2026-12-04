@@ -69,7 +69,7 @@ class UserServiceKeycloakSyncTest {
     }
 
     @Test
-    void createUser_inProdSyncsExactPasswordAndDisabledUntilAdminActivates() throws ApiException {
+    void createUser_inProdActivatesImmediatelyAndSyncsEnabledVerifiedPassword() throws ApiException {
         ApiCreateUserRequest req = new ApiCreateUserRequest();
         req.email = "Asosiberia8@Gmail.com";
         req.password = "Asosiberia2026";
@@ -78,8 +78,6 @@ class UserServiceKeycloakSyncTest {
         req.language = Language.ES;
 
         doReturn(null).when(userService).fetchUserByEmail("asosiberia8@gmail.com");
-        when(notificationEngine.createEmailConfirmationEmail(anyString(), anyString(), anyString()))
-                .thenReturn("<p>Confirm</p>");
 
         userService.createUser(req);
 
@@ -93,15 +91,32 @@ class UserServiceKeycloakSyncTest {
                 .orElseThrow();
 
         assertEquals("asosiberia8@gmail.com", persistedUser.getEmail());
-        assertEquals(UserStatus.UNCONFIRMED, persistedUser.getStatus());
+        assertEquals(UserStatus.ACTIVE, persistedUser.getStatus());
         assertTrue(new BCryptPasswordEncoder().matches("Asosiberia2026", persistedUser.getPassword()));
 
         verify(keycloakUserSyncService).syncUserCreation(
                 same(persistedUser),
                 eq("Asosiberia2026"),
-                eq(false),
-                eq(false)
+                eq(true),
+                eq(true)
         );
+    }
+
+    @Test
+    void activateUser_succeedsDirectlyFromUnconfirmed() throws ApiException {
+        User user = new User();
+        ReflectionTestUtils.setField(user, "id", 77L);
+        user.setEmail("prueba@local.com");
+        user.setName("Prueba");
+        user.setSurname("Usuario");
+        user.setRole(UserRole.USER);
+        user.setStatus(UserStatus.UNCONFIRMED);
+
+        when(notificationEngine.createConfirmationEmail(anyString(), anyString())).thenReturn("<p>Active</p>");
+        userService.activateUser(user);
+
+        assertEquals(UserStatus.ACTIVE, user.getStatus());
+        verify(keycloakUserSyncService).syncUserActivation(user);
     }
 
     @Test
