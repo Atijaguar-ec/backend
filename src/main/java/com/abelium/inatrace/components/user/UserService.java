@@ -247,10 +247,10 @@ public class UserService extends BaseService {
         user.setName(createUserRequest.name);
         user.setSurname(createUserRequest.surname);
         user.setLanguage(createUserRequest.language);
-        user.setStatus(UserStatus.ACTIVE);
-        em.persist(user);
 
 		boolean isDemo = "DEMO".equals(env);
+        user.setStatus(isDemo ? UserStatus.ACTIVE : UserStatus.CONFIRMED_EMAIL);
+        em.persist(user);
 
 		if (!isDemo) {
 			mailEngine.sendSimpleMailAsync(loginManagerMail, "", "New INATrace registration",

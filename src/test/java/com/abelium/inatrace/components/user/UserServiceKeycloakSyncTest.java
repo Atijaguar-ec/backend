@@ -69,7 +69,7 @@ class UserServiceKeycloakSyncTest {
     }
 
     @Test
-    void createUser_inProdActivatesImmediatelyAndSyncsEnabledVerifiedPassword() throws ApiException {
+    void createUser_inProdSetsConfirmedEmailAndSyncsEnabledKeycloakUser() throws ApiException {
         ApiCreateUserRequest req = new ApiCreateUserRequest();
         req.email = "Asosiberia8@Gmail.com";
         req.password = "Asosiberia2026";
@@ -91,7 +91,7 @@ class UserServiceKeycloakSyncTest {
                 .orElseThrow();
 
         assertEquals("asosiberia8@gmail.com", persistedUser.getEmail());
-        assertEquals(UserStatus.ACTIVE, persistedUser.getStatus());
+        assertEquals(UserStatus.CONFIRMED_EMAIL, persistedUser.getStatus());
         assertTrue(new BCryptPasswordEncoder().matches("Asosiberia2026", persistedUser.getPassword()));
 
         verify(keycloakUserSyncService).syncUserCreation(
