@@ -69,6 +69,42 @@ class UserServiceKeycloakSyncTest {
     }
 
     @Test
+    void createUser_defaultsLanguageToEsWhenOmittedOrNull() throws ApiException {
+        ApiCreateUserRequest omittedReq = new ApiCreateUserRequest();
+        omittedReq.email = "qa.omitted@unocace.com";
+        omittedReq.password = "Secret1234";
+        omittedReq.name = "Ana";
+        omittedReq.surname = "Perez";
+
+        assertEquals(Language.ES, omittedReq.language);
+
+        doReturn(null).when(userService).fetchUserByEmail("qa.omitted@unocace.com");
+        userService.createUser(omittedReq);
+
+        ApiCreateUserRequest nullReq = new ApiCreateUserRequest();
+        nullReq.email = "qa.null@unocace.com";
+        nullReq.password = "Secret1234";
+        nullReq.name = "Luis";
+        nullReq.surname = "Gomez";
+        nullReq.language = null;
+
+        doReturn(null).when(userService).fetchUserByEmail("qa.null@unocace.com");
+        userService.createUser(nullReq);
+
+        ArgumentCaptor<Object> persistedCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(em, atLeastOnce()).persist(persistedCaptor.capture());
+
+        java.util.List<User> persistedUsers = persistedCaptor.getAllValues().stream()
+                .filter(User.class::isInstance)
+                .map(User.class::cast)
+                .toList();
+
+        assertEquals(2, persistedUsers.size());
+        assertEquals(Language.ES, persistedUsers.get(0).getLanguage());
+        assertEquals(Language.ES, persistedUsers.get(1).getLanguage());
+    }
+
+    @Test
     void createUser_inProdSetsConfirmedEmailAndKeepsKeycloakDisabledUntilActivated() throws ApiException {
         ApiCreateUserRequest req = new ApiCreateUserRequest();
         req.email = "Asosiberia8@Gmail.com";

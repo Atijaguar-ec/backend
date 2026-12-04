@@ -246,7 +246,7 @@ public class UserService extends BaseService {
         user.setPassword(new BCryptPasswordEncoder().encode(createUserRequest.password));
         user.setName(createUserRequest.name);
         user.setSurname(createUserRequest.surname);
-        user.setLanguage(createUserRequest.language);
+        user.setLanguage(createUserRequest.language != null ? createUserRequest.language : Language.ES);
 
 		boolean isDemo = "DEMO".equals(env);
         user.setStatus(isDemo ? UserStatus.ACTIVE : UserStatus.CONFIRMED_EMAIL);
