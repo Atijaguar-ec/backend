@@ -69,7 +69,7 @@ class UserServiceKeycloakSyncTest {
     }
 
     @Test
-    void createUser_inProdSetsConfirmedEmailAndSyncsEnabledKeycloakUser() throws ApiException {
+    void createUser_inProdSetsConfirmedEmailAndKeepsKeycloakDisabledUntilActivated() throws ApiException {
         ApiCreateUserRequest req = new ApiCreateUserRequest();
         req.email = "Asosiberia8@Gmail.com";
         req.password = "Asosiberia2026";
@@ -97,7 +97,7 @@ class UserServiceKeycloakSyncTest {
         verify(keycloakUserSyncService).syncUserCreation(
                 same(persistedUser),
                 eq("Asosiberia2026"),
-                eq(true),
+                eq(false),
                 eq(true)
         );
     }

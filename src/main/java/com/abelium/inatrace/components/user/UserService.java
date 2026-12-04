@@ -271,9 +271,9 @@ public class UserService extends BaseService {
 			});
 		}
 
-		// Sync with Keycloak as immediately enabled and verified, using the user's chosen password
+		// Sync with Keycloak: emailVerified=true, permanent password, enabled only after admin activates (or immediately in DEMO)
 		if (keycloakUserSyncService != null) {
-			keycloakUserSyncService.syncUserCreation(user, createUserRequest.password, true, true);
+			keycloakUserSyncService.syncUserCreation(user, createUserRequest.password, isDemo, true);
 		}
 	}
 
