@@ -5,6 +5,7 @@ import com.abelium.inatrace.security.service.CustomUserDetailsServiceImpl;
 
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
+import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -50,6 +51,12 @@ public class KeycloakJwtAuthenticationConverter implements Converter<Jwt, Abstra
         try {
             UserDetails userDetails = userDetailsService.loadUserByUsername(email);
             CustomUserDetails customUser = (CustomUserDetails) userDetails;
+            if (!customUser.isEnabled()) {
+                logger.warn("Rejecting Keycloak JWT for non-active user '{}' (status={})", email, customUser.getStatus());
+                throw new DisabledException(
+                    "User '" + email + "' is not active in INATrace (status=" + customUser.getStatus() + ")."
+                );
+            }
             logger.debug("Authenticated JWT for user: {}", email);
             return new UsernamePasswordAuthenticationToken(
                 customUser,

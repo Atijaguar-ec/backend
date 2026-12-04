@@ -5,6 +5,7 @@ import org.springframework.security.core.userdetails.UserDetails;
 
 import com.abelium.inatrace.db.entities.common.User;
 import com.abelium.inatrace.types.UserRole;
+import com.abelium.inatrace.types.UserStatus;
 import java.util.Arrays;
 import java.util.Collection;
 
@@ -17,6 +18,7 @@ public class CustomUserDetails implements UserDetails {
 	private String name;
 	private String surname;
 	private UserRole role;
+	private UserStatus status;
 	
 	
     public CustomUserDetails(Long dbId, String email, String name, String surname, UserRole role) {
@@ -25,6 +27,7 @@ public class CustomUserDetails implements UserDetails {
 		this.name = name;
 		this.surname = surname;
 		this.role = role;
+		this.status = UserStatus.ACTIVE;
     }
     
     public CustomUserDetails(User user) {
@@ -33,6 +36,7 @@ public class CustomUserDetails implements UserDetails {
 		this.name = user.getName();
 		this.surname = user.getSurname();
 		this.role = user.getRole();
+		this.status = user.getStatus();
 	}
 
 	public Long getUserId() { 
@@ -41,6 +45,10 @@ public class CustomUserDetails implements UserDetails {
     
     public UserRole getUserRole() { 
     	return role;
+    }
+
+    public UserStatus getStatus() {
+    	return status;
     }
     
     public String getName() {
@@ -83,6 +91,6 @@ public class CustomUserDetails implements UserDetails {
 
     @Override
     public boolean isEnabled() {
-        return true;
+        return this.status == UserStatus.ACTIVE;
     }
 }

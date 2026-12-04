@@ -8,6 +8,7 @@ import com.abelium.inatrace.db.entities.company.CompanyUser;
 import com.abelium.inatrace.tools.Queries;
 import com.abelium.inatrace.types.UserStatus;
 import jakarta.transaction.Transactional;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 import org.torpedoquery.jakarta.jpa.Torpedo;
@@ -16,6 +17,9 @@ import java.util.List;
 @Lazy
 @Component
 public class UserQueries extends BaseService {
+
+	@Autowired(required = false)
+	private KeycloakUserSyncService keycloakUserSyncService;
 	
 	@Transactional
 	public User fetchUser(Long userId) throws ApiException {
@@ -35,6 +39,9 @@ public class UserQueries extends BaseService {
 		// Don't do a bulk update due to timestamps and auditing
 		for (User user : users) {
 			user.setStatus(UserStatus.ACTIVE);
+			if (keycloakUserSyncService != null) {
+				keycloakUserSyncService.syncUserActivation(user);
+			}
 		}
 	}	
 	

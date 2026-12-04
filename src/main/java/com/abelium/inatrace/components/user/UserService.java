@@ -45,17 +45,10 @@ import org.torpedoquery.jakarta.jpa.OnGoingLogicalCondition;
 import org.torpedoquery.jakarta.jpa.Torpedo;
 import org.torpedoquery.jakarta.jpa.TorpedoFunction;
 
-import org.keycloak.admin.client.Keycloak;
-import org.keycloak.admin.client.resource.UsersResource;
-import org.keycloak.representations.idm.CredentialRepresentation;
-import org.keycloak.representations.idm.UserRepresentation;
-import jakarta.ws.rs.core.Response;
-import java.util.Collections;
-
-
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
@@ -90,16 +83,24 @@ public class UserService extends BaseService {
     @Autowired
     private TokenService tokenEngine;
 
-    @Autowired
-    private Keycloak keycloakAdminClient;
-
-    @Value("${inatrace.keycloak.admin.realm}")
-    private String keycloakRealm;
+    @Autowired(required = false)
+    private KeycloakUserSyncService keycloakUserSyncService;
 
     
 	@Transactional
 	public User fetchUserByEmail(String email) {
-		return Queries.getUniqueBy(em, User.class, User::getEmail, email);
+		if (email == null) {
+			return null;
+		}
+		User exact = Queries.getUniqueBy(em, User.class, User::getEmail, email);
+		if (exact != null) {
+			return exact;
+		}
+		List<User> matches = em.createQuery("SELECT u FROM User u WHERE LOWER(u.email) = LOWER(:email)", User.class)
+				.setParameter("email", email.trim())
+				.setMaxResults(1)
+				.getResultList();
+		return matches.isEmpty() ? null : matches.get(0);
 	}
 
 	public User fetchUserById(Long id) throws ApiException {
@@ -234,53 +235,24 @@ public class UserService extends BaseService {
         if (!PasswordTools.isPasswordComplex(createUserRequest.password)) {
             throw new ApiException(ApiStatus.VALIDATION_ERROR, "Invalid password");
         }
-        
-        if (Queries.getUniqueBy(em, User.class, User::getEmail, createUserRequest.email) != null) {
+
+        String normalizedEmail = KeycloakUserSyncService.normalizeEmail(createUserRequest.email);
+        if (fetchUserByEmail(normalizedEmail) != null) {
         	throw new ApiException(ApiStatus.INVALID_REQUEST, "User already exists");
         }
         
         User user = new User();
-        user.setEmail(createUserRequest.email);
+        user.setEmail(normalizedEmail);
         user.setPassword(new BCryptPasswordEncoder().encode(createUserRequest.password));
         user.setName(createUserRequest.name);
         user.setSurname(createUserRequest.surname);
         user.setLanguage(createUserRequest.language);
         em.persist(user);
 
-        // ===================================
-        // Sincronización hacia Keycloak
-        // ===================================
-        try {
-            String defaultPassword = createUserRequest.email.split("@")[0];
-
-            CredentialRepresentation passwordCredential = new CredentialRepresentation();
-            passwordCredential.setTemporary(true);
-            passwordCredential.setType(CredentialRepresentation.PASSWORD);
-            passwordCredential.setValue(defaultPassword);
-
-            UserRepresentation kcUser = new UserRepresentation();
-            kcUser.setUsername(createUserRequest.email);
-            kcUser.setEmail(createUserRequest.email);
-            kcUser.setFirstName(createUserRequest.name);
-            kcUser.setLastName(createUserRequest.surname);
-            kcUser.setEnabled(true);
-            kcUser.setCredentials(Collections.singletonList(passwordCredential));
-
-            UsersResource usersResource = keycloakAdminClient.realm(keycloakRealm).users();
-            Response response = usersResource.create(kcUser);
-
-            if (response.getStatus() != 201) {
-                // Log failed creation but don't crash the local transaction to allow manual sync
-                logger.error("Failed to create user in Keycloak. Status: " + response.getStatus());
-            }
-        } catch (Exception e) {
-            logger.error("Error creating user in Keycloak", e);
-        }
-        // ===================================
-
+		boolean isDemo = "DEMO".equals(env);
 
 		// If deployment environment is not 'DEMO', create confirmation email
-		if (!"DEMO".equals(env)) {
+		if (!isDemo) {
 
 			Pair<ConfirmationToken, String> ctPair =
 					ConfirmationToken.create(user, ConfirmationTokenType.CONFIRM_EMAIL);
@@ -289,13 +261,13 @@ public class UserService extends BaseService {
 			mailEngine.sendSimpleMailAsync(loginManagerMail, "", "New INATrace registration",
 					"",
 					"<p>New registration in INATrace system</p><br/>" +
-							"<p>  User's email: " + createUserRequest.email + "</p><br/>" +
+							"<p>  User's email: " + normalizedEmail + "</p><br/>" +
 							"<p>Please approve the registrant as soon as possible</p>"
 			);
 
 			String htmlMail = notificationEngine.createEmailConfirmationEmail(createUserRequest.name,
 					createUserRequest.surname, emailConfirmationUrl + ctPair.getRight());
-			mailEngine.sendSimpleMailAsync(createUserRequest.email, "",
+			mailEngine.sendSimpleMailAsync(normalizedEmail, "",
 					"INATrace registration",
 					"",
 					htmlMail);
@@ -313,6 +285,11 @@ public class UserService extends BaseService {
 				companyUser.setRole(CompanyUserRole.COMPANY_ADMIN);
 				em.persist(companyUser);
 			});
+		}
+
+		// Sync with Keycloak using the user's chosen password (permanent, not temporary)
+		if (keycloakUserSyncService != null) {
+			keycloakUserSyncService.syncUserCreation(user, createUserRequest.password, isDemo, isDemo);
 		}
 	}
 
@@ -471,6 +448,9 @@ public class UserService extends BaseService {
 		}
 		confirmationToken.getUser().setStatus(UserStatus.CONFIRMED_EMAIL);
 		confirmationToken.setStatus(Status.DISABLED);
+		if (keycloakUserSyncService != null) {
+			keycloakUserSyncService.syncEmailVerified(confirmationToken.getUser().getEmail());
+		}
 		return ResponseEntity.ok().body(new ApiDefaultResponse());
 	}
     
@@ -486,6 +466,9 @@ public class UserService extends BaseService {
         }
         confirmationToken.setStatus(Status.DISABLED);
         confirmationToken.getUser().setPassword(new BCryptPasswordEncoder().encode(request.password));
+        if (keycloakUserSyncService != null) {
+            keycloakUserSyncService.syncPasswordReset(confirmationToken.getUser().getEmail(), request.password);
+        }
         if (confirmationToken.getUser().getStatus() != UserStatus.ACTIVE) {
             return ResponseEntity.ok().body(new ApiDefaultResponse());
         }
@@ -498,6 +481,9 @@ public class UserService extends BaseService {
 			throw new ApiException(ApiStatus.INVALID_REQUEST, "Invalid user status");
 		}
 		user.setStatus(UserStatus.ACTIVE);
+		if (keycloakUserSyncService != null) {
+			keycloakUserSyncService.syncUserActivation(user);
+		}
 		
         String htmlMail = notificationEngine.createConfirmationEmail(user.getName(), user.getSurname());
 		mailEngine.sendSimpleMailAsync(user.getEmail(), "",
@@ -511,6 +497,9 @@ public class UserService extends BaseService {
 			throw new ApiException(ApiStatus.INVALID_REQUEST, "Invalid user status");
 		}
 		user.setStatus(UserStatus.CONFIRMED_EMAIL);
+		if (keycloakUserSyncService != null) {
+			keycloakUserSyncService.syncEmailVerified(user.getEmail());
+		}
 	}	
 	
 
@@ -522,6 +511,9 @@ public class UserService extends BaseService {
 			throw new ApiException(ApiStatus.INVALID_REQUEST, "Cannot change status");
 		}
 		user.setStatus(UserStatus.DEACTIVATED);
+		if (keycloakUserSyncService != null) {
+			keycloakUserSyncService.syncUserDeactivation(user.getEmail());
+		}
 	}
 	
 	private void setUserSystemAdmin(User user) throws ApiException {
@@ -655,6 +647,9 @@ public class UserService extends BaseService {
 		user.setName(request.name);
 		user.setSurname(request.surname);
 		user.setLanguage(request.language);
+		if (keycloakUserSyncService != null) {
+			keycloakUserSyncService.syncUserProfile(user.getEmail(), request.name, request.surname);
+		}
 	}
 
     @Transactional
