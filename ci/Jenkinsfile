@@ -613,6 +613,17 @@ EOSSH
                   else
                     echo "⚠️ Carpeta de tema Keycloak vacía o inexistente en el workspace: ${THEME_SRC}"
                   fi
+                elif [ "${FORTALEZA_ENV}" = "prod" ]; then
+                  # Superset BI Embedded Gateway (defaults no secretos para Fortaleza producción)
+                  if ! grep -q "^INATRACE_BI_SUPERSET_ORGANIZATION_SLUG=." .env && ! grep -q "^BI_SUPERSET_ORGANIZATION_SLUG=." .env; then printf '\nINATRACE_BI_SUPERSET_ORGANIZATION_SLUG=fortaleza' >> .env; fi
+                  if ! grep -q "^INATRACE_BI_SUPERSET_ENVIRONMENT=." .env && ! grep -q "^BI_SUPERSET_ENVIRONMENT=." .env; then printf '\nINATRACE_BI_SUPERSET_ENVIRONMENT=prod' >> .env; fi
+                  if ! grep -q "^INATRACE_BI_SUPERSET_INTERNAL_URL=." .env && ! grep -q "^BI_SUPERSET_INTERNAL_URL=." .env; then printf '\nINATRACE_BI_SUPERSET_INTERNAL_URL=http://inatrace-bi-superset-fortaleza:8088/bi' >> .env; fi
+                  if ! grep -q "^INATRACE_BI_SUPERSET_PUBLIC_DOMAIN=." .env && ! grep -q "^BI_SUPERSET_PUBLIC_DOMAIN=." .env; then printf '\nINATRACE_BI_SUPERSET_PUBLIC_DOMAIN=https://inatrace.espam.edu.ec/bi' >> .env; fi
+                  if ! grep -q "^INATRACE_BI_SUPERSET_ALLOWED_PORTAL_ORIGIN=." .env && ! grep -q "^BI_SUPERSET_ALLOWED_PORTAL_ORIGIN=." .env; then printf '\nINATRACE_BI_SUPERSET_ALLOWED_PORTAL_ORIGIN=https://inatrace.espam.edu.ec' >> .env; fi
+                  if ! grep -q "^INATRACE_BI_SUPERSET_SERVICE_USERNAME=." .env && ! grep -q "^INATRACE_BI_SUPERSET_SERVICE_USER=." .env && ! grep -q "^BI_SUPERSET_SERVICE_USER=." .env; then printf '\nINATRACE_BI_SUPERSET_SERVICE_USERNAME=bi_embed_service' >> .env; fi
+                  if ! grep -q "^INATRACE_BI_SUPERSET_SERVICE_PASSWORD=." .env && ! grep -q "^BI_SUPERSET_SERVICE_PASSWORD=." .env; then
+                    echo "⚠️ INATRACE_BI_SUPERSET_SERVICE_PASSWORD no definida en credencial fortaleza-env-prod (/api/bi/guest-token responderá 503 hasta configurarla)."
+                  fi
                 fi
                 
                 echo "✅ Validación de variables completada"
