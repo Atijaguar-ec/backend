@@ -89,6 +89,15 @@ public class BiReportsService extends BaseService {
 		requireAuthenticatedUser(userDetails);
 		Company company = companyQueries.fetchCompany(companyId);
 		String orgSlug = properties.normalizedOrganizationSlug();
+		if (StringUtils.isBlank(orgSlug)) {
+			ApiBiDashboardCatalogResponse emptyResponse = new ApiBiDashboardCatalogResponse();
+			emptyResponse.supersetDomain = "";
+			emptyResponse.organizationSlug = "";
+			emptyResponse.studioEnabled = false;
+			emptyResponse.allowedDatasets = List.of();
+			emptyResponse.dashboards = List.of();
+			return emptyResponse;
+		}
 		Set<String> effectiveRoles = resolveEffectiveRoles(companyId, userDetails);
 
 		List<ApiBiDashboard> visible = new ArrayList<>();
@@ -102,7 +111,8 @@ public class BiReportsService extends BaseService {
 		ApiBiDashboardCatalogResponse response = new ApiBiDashboardCatalogResponse();
 		response.supersetDomain = properties.normalizedPublicDomain();
 		response.organizationSlug = orgSlug;
-		response.studioEnabled = isStudioAdmin(userDetails);
+		response.studioEnabled = isStudioAdmin(userDetails)
+				&& StringUtils.isNotBlank(properties.normalizedPublicDomain());
 		response.allowedDatasets = officialCatalog.getAllowedDatasets(orgSlug);
 		response.dashboards = visible;
 		return response;
