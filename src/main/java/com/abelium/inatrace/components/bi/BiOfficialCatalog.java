@@ -172,11 +172,47 @@ public class BiOfficialCatalog {
 		return List.of();
 	}
 
+	private static final Set<String> FORTALEZA_EXCLUSIVE_SLUG_TOKENS = Set.of(
+			"arqueo-bascula",
+			"fermentacion",
+			"almacenamiento",
+			"secado",
+			"existencia",
+			"salidas",
+			"cuarentena-calificacion"
+	);
+
+	private static final Set<String> UNOCACE_EXCLUSIVE_SLUG_TOKENS = Set.of(
+			"compras-certificadas",
+			"agrocalidad-guia",
+			"acopio-calidad",
+			"procesos-rendimientos",
+			"productores-parcelas",
+			"pagos-conciliacion"
+	);
+
 	public boolean isForbiddenForOrganization(String organizationSlug, String slug) {
-		if ("fortaleza".equals(normalize(organizationSlug)) && slug != null) {
-			return normalize(slug).contains("compras-certificadas");
+		String org = normalize(organizationSlug);
+		String normalizedSlug = normalize(slug);
+		if (StringUtils.isBlank(org)) {
+			return true;
 		}
-		return false;
+		if (StringUtils.isBlank(normalizedSlug)) {
+			return false;
+		}
+		if ("fortaleza".equals(org)) {
+			if (normalizedSlug.startsWith("unocace-")) {
+				return true;
+			}
+			return UNOCACE_EXCLUSIVE_SLUG_TOKENS.stream().anyMatch(normalizedSlug::contains);
+		}
+		if ("unocace".equals(org)) {
+			if (normalizedSlug.startsWith("fortaleza-")) {
+				return true;
+			}
+			return FORTALEZA_EXCLUSIVE_SLUG_TOKENS.stream().anyMatch(normalizedSlug::contains);
+		}
+		return true;
 	}
 
 	public boolean isReservedOfficialPrefix(String organizationSlug, String slug) {

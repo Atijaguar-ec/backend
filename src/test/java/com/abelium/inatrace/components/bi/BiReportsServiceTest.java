@@ -343,6 +343,83 @@ class BiReportsServiceTest {
 				.counter().count());
 	}
 
+	@Test
+	void getDashboardCatalog_unconfiguredOrg_returnsEmptyAndNeverLeaksFortaleza() throws Exception {
+		BiSupersetProperties unconfigured = new BiSupersetProperties();
+		BiReportsService unconfiguredService = new BiReportsService(
+				companyQueries, unconfigured, officialCatalog, supersetClient
+		);
+
+		ApiBiDashboardCatalogResponse catalog = unconfiguredService.getDashboardCatalog(5L, regionalAdmin);
+		assertEquals("", catalog.organizationSlug);
+		assertEquals("", catalog.supersetDomain);
+		assertFalse(catalog.studioEnabled);
+		assertTrue(catalog.dashboards.isEmpty());
+		assertTrue(catalog.allowedDatasets.isEmpty());
+	}
+
+	@Test
+	void getDashboardCatalog_unocace_returns6OfficialAndNeverIncludesFortaleza() throws Exception {
+		BiSupersetProperties unocaceProps = new BiSupersetProperties();
+		unocaceProps.setOrganizationSlug("unocace");
+		unocaceProps.setEnvironment("staging");
+		BiReportsService unocaceService = new BiReportsService(
+				companyQueries, unocaceProps, officialCatalog, supersetClient
+		);
+
+		fortalezaCompany.getConfiguration().put(
+				BiReportsService.CUSTOM_BI_DASHBOARDS_KEY,
+				List.of(Map.of(
+						"slug", "fortaleza-cacao-arqueo-bascula-staging",
+						"label", "Fuga Fortaleza",
+						"allowedRoles", List.of("USER")
+				))
+		);
+
+		ApiBiDashboardCatalogResponse catalog = unocaceService.getDashboardCatalog(5L, regionalAdmin);
+		assertEquals("unocace", catalog.organizationSlug);
+		assertEquals("", catalog.supersetDomain);
+		assertFalse(catalog.studioEnabled);
+		assertEquals(6, catalog.dashboards.size());
+		assertTrue(catalog.dashboards.stream().allMatch(d -> d.slug.startsWith("unocace-cacao-")));
+		assertTrue(catalog.dashboards.stream().anyMatch(d -> d.slug.contains("compras-certificadas")));
+		assertTrue(catalog.dashboards.stream().noneMatch(d -> d.slug.contains("fortaleza")));
+		assertTrue(catalog.allowedDatasets.stream().noneMatch(ds -> ds.contains("fortaleza")));
+	}
+
+	@Test
+	void issueGuestToken_blocksCrossTenantSlugsInBothDirections() {
+		ApiBiGuestTokenRequest unocaceSlugOnFortaleza = new ApiBiGuestTokenRequest();
+		unocaceSlugOnFortaleza.setCompanyId(5L);
+		unocaceSlugOnFortaleza.setSlug("unocace-cacao-agrocalidad-guia-staging");
+		BiReportException exFortaleza = assertThrows(
+				BiReportException.class,
+				() -> service.issueGuestToken(unocaceSlugOnFortaleza, regularUser)
+		);
+		assertEquals(HttpStatus.FORBIDDEN, exFortaleza.getHttpStatus());
+
+		BiSupersetProperties unocaceProps = new BiSupersetProperties();
+		unocaceProps.setOrganizationSlug("unocace");
+		unocaceProps.setEnvironment("staging");
+		unocaceProps.setInternalUrl("http://inatrace-bi-superset-unocace:8088/bi");
+		unocaceProps.setPublicDomain("https://inatrace.test.unocace.com/bi");
+		unocaceProps.setAllowedPortalOrigin("https://inatrace.test.unocace.com");
+		unocaceProps.setServiceUsername("bi_embed_service");
+		unocaceProps.setServicePassword("secret");
+		BiReportsService unocaceService = new BiReportsService(
+				companyQueries, unocaceProps, officialCatalog, supersetClient
+		);
+
+		ApiBiGuestTokenRequest fortalezaSlugOnUnocace = new ApiBiGuestTokenRequest();
+		fortalezaSlugOnUnocace.setCompanyId(5L);
+		fortalezaSlugOnUnocace.setSlug("fortaleza-cacao-arqueo-bascula-staging");
+		BiReportException exUnocace = assertThrows(
+				BiReportException.class,
+				() -> unocaceService.issueGuestToken(fortalezaSlugOnUnocace, regularUser)
+		);
+		assertEquals(HttpStatus.FORBIDDEN, exUnocace.getHttpStatus());
+	}
+
 	private static Mono<ClientResponse> jsonResponse(HttpStatus status, String body, String setCookie) {
 		ClientResponse.Builder builder = ClientResponse.create(status)
 				.header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)

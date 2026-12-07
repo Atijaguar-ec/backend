@@ -16,7 +16,7 @@ public class BiSupersetProperties {
 	private String internalUrl = "";
 	private String publicDomain = "";
 	private String allowedPortalOrigin = "";
-	private String organizationSlug = "fortaleza";
+	private String organizationSlug = "";
 	private String environment = "staging";
 	private String serviceUsername = "bi_embed_service";
 	private String servicePassword = "";
@@ -107,10 +107,19 @@ public class BiSupersetProperties {
 	}
 
 	/**
-	 * Validates that Superset gateway credentials and URLs are configured.
+	 * Returns true when Superset gateway credentials, URLs, and tenant organization slug are configured.
+	 */
+	public boolean isConfigured() {
+		return !StringUtils.isAnyBlank(
+				organizationSlug, internalUrl, publicDomain, allowedPortalOrigin, serviceUsername, servicePassword
+		);
+	}
+
+	/**
+	 * Validates that Superset gateway credentials, URLs, and tenant organization slug are configured.
 	 */
 	public void requireConfigured() throws BiReportException {
-		if (StringUtils.isAnyBlank(internalUrl, publicDomain, allowedPortalOrigin, serviceUsername, servicePassword)) {
+		if (!isConfigured()) {
 			throw new BiReportException(
 					HttpStatus.SERVICE_UNAVAILABLE,
 					ApiStatus.UPSTREAM_HTTP_ERROR,
