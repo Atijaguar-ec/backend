@@ -130,6 +130,8 @@ services:
       # issuer de auth.ixo-agro.com. Ambos se sobreescriben mas abajo; si algun
       # dia se limpia application-prod.properties, revisar esto.
       - SPRING_PROFILES_ACTIVE=${SPRING_PROFILES_ACTIVE:-prod}
+      # Obligatoria antes del primer despliegue a prod que contenga V18; si falta, V18 queda aplicada como no-op.
+      - SPRING_FLYWAY_PLACEHOLDERS_TENANT=unocace
       - SERVER_PORT=8080
       - INATRACE_PRODUCT_TYPE=COCOA
       - INATRACE_ENV=PROD

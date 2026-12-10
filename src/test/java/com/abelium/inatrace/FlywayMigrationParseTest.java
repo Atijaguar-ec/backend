@@ -8,6 +8,7 @@ import org.flywaydb.database.postgresql.PostgreSQLParser;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -15,7 +16,8 @@ class FlywayMigrationParseTest {
 
     @Test
     void testAllFlywayMigrationsParseSuccessfully() throws Exception {
-        FluentConfiguration config = new FluentConfiguration();
+        FluentConfiguration config = new FluentConfiguration()
+                .placeholders(Map.of("tenant", "none"));
         ParsingContext ctx = new ParsingContext();
         PostgreSQLParser parser = new PostgreSQLParser(config, ctx);
 
@@ -36,7 +38,8 @@ class FlywayMigrationParseTest {
             "db/migration/V14__backfill_final_product_qrcodetag.sql",
             "db/migration/V15__add_usercustomer_timestamps.sql",
             "db/migration/V16__sync_postgresql_identity_sequences.sql",
-            "db/migration/V17__drop_accidental_hibernate6_unique_constraints.sql"
+            "db/migration/V17__drop_accidental_hibernate6_unique_constraints.sql",
+            "db/migration/V18__enable_net_quota_basis_for_unocace_tenant.sql"
         };
 
         for (String file : files) {
