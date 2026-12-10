@@ -1703,30 +1703,12 @@ Esa premisa es falsa. Backend y frontend son un único código desplegado a **do
 ### 28.2 Regla
 1. **Cada tenant es un servidor y una base independientes, y maneja su propia lógica y sus propios datos.** UNOCACE y sus 21 asociaciones filiales viven en el servidor de UNOCACE con la matriz de UNOCACE; Fortaleza del Valle y todas sus organizaciones viven en el servidor de FV con la matriz de FV. Ninguna regla ni configuración de un tenant aplica al otro. El esquema (DDL) es lo único común.
 2. **Está prohibido el patrón `WHERE NOT (name LIKE '%<otro tenant>%')`** para delimitar el alcance de una migración. Las organizaciones socias no repiten el nombre de su matriz, así que el `LIKE` las clasifica en el tenant equivocado.
-3. **Una migración de datos de un tenant no se delimita, se aísla físicamente.** El alcance lo da la carpeta, no un `WHERE`:
-
-| Carpeta | Se aplica a | Rango de versiones | Se activa con |
-| :--- | :--- | :--- | :--- |
-| `classpath:db/migration` | Las dos bases | `V1`–`V10xx` | Siempre |
-| `classpath:db/tenant/fv` | Solo Fortaleza del Valle | `V1101`, `V1102`, ... | Perfil `fortaleza` |
-| `classpath:db/tenant/unocace` | Solo UNOCACE | `V1201`, `V1202`, ... | Perfil `unocace` |
-
-   Los rangos no se solapan, así que las dos carpetas comparten `schema_version` sin colisionar y `out-of-order = false` sigue siendo válido. `spring.flyway.fail-on-missing-locations = false` evita que una carpeta ausente rompa el arranque. Detalle en `src/main/resources/db/tenant/README.md`.
-
-4. **Requisito de despliegue:** el perfil del tenant debe estar activo o su carpeta no entra en `locations` y sus migraciones se omiten en silencio (no fallan). Hoy **ningún despliegue activa el perfil de su tenant**: `ci/unocace/docker-compose.yml` usa `SPRING_PROFILES_ACTIVE=prod` y `ci/fortaleza/docker-compose.yml` usa `${SPRING_PROFILES_ACTIVE:-default}`. Para habilitar el aislamiento hay que pasar a `prod,unocace` y `prod,fortaleza` respectivamente, y verificar en el log de Flyway las migraciones aplicadas tras cada despliegue.
-5. Mientras el perfil no esté activo, una reparación urgente sobre la base de un tenant puede ir en `db/migration` con detección de tenant en tiempo de ejecución, abortando si no está en la base esperada (es el caso de `V11`, ver 28.4):
-
-```sql
-SELECT EXISTS (SELECT 1 FROM public.company
-               WHERE upper(abbreviation) IN ('FDV','CFV')
-                  OR upper(name) LIKE '%FORTALEZA DEL VALLE%') INTO is_fv_db;
-SELECT EXISTS (SELECT 1 FROM public.company
-               WHERE upper(name) LIKE '%UNOCACE%'
-                  OR upper(abbreviation) LIKE '%UNOCACE%') INTO is_unocace_db;
-IF NOT is_fv_db OR is_unocace_db THEN RAISE NOTICE '...'; RETURN; END IF;
-```
-
-   Esta detección es un puente, no el mecanismo preferido: si falla (una empresa de prueba con "UNOCACE" en el nombre dentro de la base de FV) la migración se omite sin error y hay que verlo en el `NOTICE` del log.
+3. **Aislamiento de migraciones de datos por placeholder `${tenant}` (no usar rangos altos `V1101+`/`V1201+`):**
+   - Con `spring.flyway.out-of-order = false` y `validate-on-migrate = true`, aplicar una versión alta (`V1101`/`V1201`) en `db/tenant/*` bloquearía el arranque en cualquier migración común posterior (`V19+`) porque quedaría marcada como *ignored / out-of-order*.
+   - Por contrato, toda migración SQL sigue numeración lineal única en `classpath:db/migration/V<N>__*.sql` y las escrituras específicas de un tenant se acotan con el placeholder de Flyway `${tenant}` (`WHERE '${tenant}' = 'unocace'` o `'fortaleza'`, ver `V18__enable_net_quota_basis_for_unocace_tenant.sql` y `src/main/resources/db/tenant/README.md`).
+   - `application.properties` define `spring.flyway.placeholders.tenant = none` por defecto; cada despliegue fija `SPRING_FLYWAY_PLACEHOLDERS_TENANT=unocace` o `fortaleza`. `FlywayMigrationParseTest` prohíbe añadir archivos `.sql` en `db/tenant/{fv,unocace}`.
+4. **Requisito de despliegue:** Verificar en `docker-compose.yml` / Jenkins que `SPRING_FLYWAY_PLACEHOLDERS_TENANT` esté presente (`unocace` en `ci/unocace/*`, `fortaleza` en `ci/fortaleza/*` y `ci/Jenkinsfile`) y revisar la línea de Flyway en los logs tras cada despliegue.
+5. En migraciones de datos, conservar la compatibilidad de las claves duales que lee `DeliveryReceiptTools` (`enableDeliveryReceipt` / `deliveryReceiptSequence`, `simplifySemiProductToCacao` / `genericCacaoDisplay`), sin usar `WHERE name LIKE '%...%'`.
 6. Las claves con dos nombres aceptados por `DeliveryReceiptTools` deben tratarse en pareja: `enableDeliveryReceipt` / `deliveryReceiptSequence` y `simplifySemiProductToCacao` / `genericCacaoDisplay`.
 7. **Base limpia:** en una instalación nueva no hay empresas cuando corren las migraciones, así que ninguna matriz de tenant se escribe sola. La configuración inicial de la organización es parte del alta, no de Flyway (ver `docs/tecnico/guia-instalacion-base-limpia.md`).
 
@@ -1895,3 +1877,17 @@ El consumo y administración de tableros de Apache Superset 6.0.0 en Fortaleza d
 - **Pruebas:** `BiReportsServiceTest`, `BiReportsControllerSecurityTest`, `SupersetClientResilienceTest`, `CompanyApiToolsConfigurationMergeTest` (incluidas en `mvn -B clean verify -Dspring.profiles.active=test -Djacoco.skip=false`).
 - **Archivo secreto `fortaleza-env-staging` (Secret file en Jenkins):** No se versiona en Git; una copia local sincronizada con `INATRACE_BI_SUPERSET_SERVICE_PASSWORD` se mantiene en `ci/fortaleza/fortaleza-env-staging.env` (`0600`), bloqueada en `.gitignore` mediante `**/*.env` y `ci/fortaleza/fortaleza-env-staging.env` para cargarse en *Jenkins → Credentials → `fortaleza-env-staging` → Update → Change File*.
 - **Copia runtime en servidor staging (`190.15.143.254`):** Reside en `/home/giz/inatrace-bi/fortaleza/superset/.be-staging-runtime.env` (`0600`). En refrescos de BD debe preservarse deteniendo e iniciando `inatrace-be` (`docker stop`/`start` sin recrear), o usarse con `--env-file ... up -d --no-deps --force-recreate inatrace-backend` si un `Deploy-Backend` previo sobrescribió el contenedor antes de actualizar la credencial en Jenkins.
+
+## 32. Flujo de Ventas / Despachos Comerciales (`ProductOrder`, `SHIPMENT`, `FINAL_PROCESSING` y Regla Multi-Empresa) (2026-12)
+
+- **Resolución Multi-Empresa de Bodegas Vendibles (`FacilityService` + `ProductCompany`):**
+  - `FacilityService.listAvailableSellingFacilitiesForCompany()` (`GET /api/facility/list/company/{id}/available-selling`, usado por el selector **`Pedido de`** en `+ Pedir producto final`) invoca `ProductCompany.getProductCompaniesByAssociationType`, el cual exige **`pc.company.id <> :companyId`** y recorre la cadena `BUYER -> EXPORTER -> PRODUCER` filtrando por `facility.isPublic = true` (`isDeactivated <> TRUE`) y match de `semiProductId` o `finalProductId`.
+  - Consecuencia operativa: una empresa con rol `BUYER` **nunca** ve sus propias bodegas en **`Pedido de`**. En el modelo nativo de INATrace (validado en Fortaleza staging), una empresa planta/exportadora (`Corporación Fortaleza del Valle`, `company_id = 5`, roles `OWNER`, `PRODUCER`, `EXPORTER` en `Cacao Ecuador` y bodegas públicas `47`/`51` con `isPublic = true`) recibe pedidos desde una empresa compradora/comercializadora (`EmpresaCacao`, `company_id = 2`, rol `BUYER`, catálogo `CompanyCustomer`, área `13` con `facilityfinalproduct` y acciones `SHIPMENT` con `finalProductAction = true`).
+- **Creación de Órdenes (`ProductOrderService` + `ProcessingOrderService.createOrUpdateQuoteOrder`):**
+  - `POST /api/chain/product-order` crea `ProductOrder` y por cada línea invoca `ProcessingOrderService` generando un `StockOrder` con `OrderType.GENERAL_ORDER`.
+  - Si `apiStockOrder.getQuoteFacility()` llega `null` (por estar vacío **`Pedido de`** en un intento desde la misma empresa sin `EXPORTER` externo), `ProductOrderService` / `StockOrderService` lanza `NullPointerException` (`HTTP 500`).
+  - `ProcessingOrderService` autogenera `qrCodeTag` (UUID v4) en lotes de salida `FINAL_PROCESSING` y en consolidaciones/despachos `SHIPMENT` con `finalProduct != null`.
+- **Dependencia Crítica de `Flyway V17` en `fortaleza-staging`:**
+  - Mientras `inatrace-be` en staging corra una imagen anterior a `origin/staging` (`test-8faec659`), persiste en PostgreSQL el constraint heredado `uklae52wbqdt21qdpy0h3igwi4g` (`UNIQUE (consumercompanycustomer_id)` en `stockorder`), lo que bloquea crear múltiples ítems de venta o múltiples órdenes para el mismo `CompanyCustomer`.
+  - El despliegue de `backend` rama `staging` aplica **Flyway `V16`** (sincronización de secuencias `IDENTITY`/`revinfo_seq`) y **Flyway `V17`** (`V17__drop_accidental_hibernate6_unique_constraints.sql` junto con `@ManyToOne` en `StockOrder.consumerCompanyCustomer`), habilitando múltiples líneas/ventas por cliente.
+

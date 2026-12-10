@@ -4,22 +4,34 @@ UNOCACE y Fortaleza del Valle corren en **servidores y bases independientes**, c
 su propia lógica y sus propios datos. El esquema es común a los dos; la configuración y los
 datos no lo son.
 
-| Carpeta | Se aplica a | Rango de versiones | Se activa con |
-| :--- | :--- | :--- | :--- |
-| `classpath:db/migration` | Las dos bases | `V1`–`V10xx` | Siempre |
-| `classpath:db/tenant/fv` | Solo Fortaleza del Valle | `V1101`, `V1102`, ... | Perfil `fortaleza` |
-| `classpath:db/tenant/unocace` | Solo UNOCACE | `V1201`, `V1202`, ... | Perfil `unocace` |
+## Contrato vigente (numeración lineal + placeholder `${tenant}`)
 
-## Qué va en cada sitio
+> **⚠️ Por qué NO usar rangos altos (`V1101+`, `V1201+`) en `db/tenant/*`:**
+> Con `spring.flyway.out-of-order = false` y `validate-on-migrate = true` (configuración estándar
+> en `application.properties`), si se aplica una versión `V1201` o `V1101`, cualquier migración
+> común posterior con versión secuencial (`V18`, `V19`, ...) queda detectada como *ignored / out-of-order*
+> y **bloquea el arranque del backend** en la siguiente actualización. Además, las carpetas
+> `db/tenant/*` solo entran si el perfil `unocace`/`fortaleza` está activo.
 
-- **`db/migration`**: cambios de esquema (DDL) y datos verdaderamente comunes. Nada que
-  dependa de qué organización es la dueña de la base.
-- **`db/tenant/<tenant>`**: todo lo que escriba `company.configuration`, `facility` o
-  `stockorder` para un cliente concreto. Al vivir fuera del `locations` del otro servidor,
-  **no puede** ejecutarse allí ni por error.
+Por eso todas las migraciones viven en **`classpath:db/migration/V<N>__*.sql`** con numeración
+lineal única, y las migraciones de **datos exclusivos de un tenant** se acotan mediante el
+placeholder de Flyway `${tenant}`:
 
-Los rangos de versión no se solapan, así que las dos carpetas comparten la tabla
-`schema_version` sin colisionar y `out-of-order = false` sigue siendo válido.
+```sql
+-- Ejemplo (ver V18__enable_net_quota_basis_for_unocace_tenant.sql)
+UPDATE public.company
+SET configuration = COALESCE(configuration, '{}'::jsonb) || '{"miClave": true}'::jsonb
+WHERE '${tenant}' = 'unocace';
+```
+
+| Entorno | Variable `SPRING_FLYWAY_PLACEHOLDERS_TENANT` | Efecto |
+| :--- | :--- | :--- |
+| Default / pruebas | `none` (`application.properties`) | No muta filas específicas de un tenant |
+| UNOCACE (staging y prod) | `unocace` | Aplica solo bloques `'${tenant}' = 'unocace'` |
+| Fortaleza del Valle | `fortaleza` | Aplica solo bloques `'${tenant}' = 'fortaleza'` |
+
+Las carpetas `db/tenant/fv` y `db/tenant/unocace` se conservan vacías únicamente por compatibilidad
+de rutas; `FlywayMigrationParseTest` falla si se añade cualquier `.sql` dentro de ellas.
 
 ## Prohibido
 
@@ -36,13 +48,6 @@ las clasifica en el tenant equivocado. Ver `agent-context.md`, sección 28.
 
 ## Requisito de despliegue
 
-El perfil del tenant debe estar activo para que su carpeta entre en el `locations`:
-
-```
-SPRING_PROFILES_ACTIVE=prod,fortaleza    # servidor de Fortaleza del Valle
-SPRING_PROFILES_ACTIVE=prod,unocace      # servidor de UNOCACE
-```
-
-Sin el perfil, las migraciones de esa carpeta **no se ejecutan** (no fallan, se omiten).
-Después de cada despliegue, verificar en el log la línea de Flyway con las migraciones
-aplicadas.
+Verificar siempre en `docker-compose.yml` / `.env` que `SPRING_FLYWAY_PLACEHOLDERS_TENANT`
+esté fijada al slug del tenant (`unocace` o `fortaleza`) antes de arrancar con nuevas migraciones
+de datos, y confirmar en el log de Flyway las migraciones aplicadas.

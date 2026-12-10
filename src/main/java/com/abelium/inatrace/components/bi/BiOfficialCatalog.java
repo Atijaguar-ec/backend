@@ -1,23 +1,43 @@
 package com.abelium.inatrace.components.bi;
 
 import com.abelium.inatrace.components.bi.api.ApiBiDashboard;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import org.apache.commons.lang3.StringUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 
 /**
- * Immutable catalog of official Superset dashboards and authorized bi.* views per tenant.
+ * Catalog of official Superset dashboards and authorized bi.* views per tenant.
+ * Reads from PostgreSQL bi_catalog tables synced by Superset provisioning when
+ * available, with strict cross-tenant guards and static Java fallback.
  */
 @Component
 public class BiOfficialCatalog {
+
+	private static final Logger log = LoggerFactory.getLogger(BiOfficialCatalog.class);
 
 	public static final List<String> ALL_COMPANY_ROLES = List.of(
 			"USER", "COMPANY_ADMIN", "REGIONAL_ADMIN", "SYSTEM_ADMIN"
 	);
 
 	public static final Set<String> VALID_ALLOWED_ROLES = Set.copyOf(ALL_COMPANY_ROLES);
+
+	@PersistenceContext
+	private EntityManager em;
+
+	public BiOfficialCatalog() {
+	}
+
+	BiOfficialCatalog(EntityManager em) {
+		this.em = em;
+	}
 
 	private static final List<String> FORTALEZA_ALLOWED_DATASETS = List.of(
 			"bi.rpt_cacao_arqueo_bascula_fortaleza",
@@ -43,6 +63,14 @@ public class BiOfficialCatalog {
 	public List<ApiBiDashboard> getOfficialDashboards(String organizationSlug, String environment) {
 		String org = normalize(organizationSlug);
 		String env = StringUtils.defaultIfBlank(normalize(environment), "staging");
+		if (StringUtils.isBlank(org)) {
+			return List.of();
+		}
+
+		List<ApiBiDashboard> fromDb = loadOfficialDashboardsFromDb(org, env);
+		if (!fromDb.isEmpty()) {
+			return fromDb;
+		}
 
 		if ("fortaleza".equals(org)) {
 			return List.of(
@@ -163,6 +191,13 @@ public class BiOfficialCatalog {
 
 	public List<String> getAllowedDatasets(String organizationSlug) {
 		String org = normalize(organizationSlug);
+		if (StringUtils.isBlank(org)) {
+			return List.of();
+		}
+		List<String> fromDb = loadAllowedDatasetsFromDb(org);
+		if (!fromDb.isEmpty()) {
+			return fromDb;
+		}
 		if ("fortaleza".equals(org)) {
 			return FORTALEZA_ALLOWED_DATASETS;
 		}
@@ -170,6 +205,122 @@ public class BiOfficialCatalog {
 			return UNOCACE_ALLOWED_DATASETS;
 		}
 		return List.of();
+	}
+
+	private boolean hasBiCatalogTables() {
+		if (em == null) {
+			return false;
+		}
+		try {
+			Object result = em.createNativeQuery(
+					"SELECT to_regclass('bi_catalog.official_dashboard') IS NOT NULL " +
+							"AND to_regclass('bi_catalog.allowed_dataset') IS NOT NULL"
+			).getSingleResult();
+			if (result instanceof Boolean flag) {
+				return flag;
+			}
+			return result != null && Boolean.parseBoolean(result.toString());
+		} catch (Exception ex) {
+			log.debug("bi_catalog check skipped, using Java catalog fallback: {}", ex.getMessage());
+			return false;
+		}
+	}
+
+	@SuppressWarnings("unchecked")
+	private List<ApiBiDashboard> loadOfficialDashboardsFromDb(String org, String env) {
+		if (!hasBiCatalogTables()) {
+			return List.of();
+		}
+		try {
+			List<Object[]> rows = em.createNativeQuery(
+							"SELECT slug, label, description, sort_order, allowed_roles " +
+									"FROM bi_catalog.official_dashboard " +
+									"WHERE organization_slug = :org AND environment = :env AND enabled = TRUE " +
+									"ORDER BY sort_order ASC, slug ASC"
+					)
+					.setParameter("org", org)
+					.setParameter("env", env)
+					.getResultList();
+			List<ApiBiDashboard> result = new ArrayList<>();
+			for (Object[] row : rows) {
+				if (row == null || row.length < 5) {
+					continue;
+				}
+				String slug = normalize(row[0] != null ? row[0].toString() : null);
+				if (!isReservedOfficialPrefix(org, slug) || isForbiddenForOrganization(org, slug)) {
+					log.warn("Ignoring forbidden/cross-tenant bi_catalog.official_dashboard row slug='{}' for org='{}'", slug, org);
+					continue;
+				}
+				String label = row[1] != null ? row[1].toString() : slug;
+				String description = row[2] != null ? row[2].toString() : "";
+				Integer sortOrder = row[3] instanceof Number num ? num.intValue() : 100;
+				List<String> roles = parseAllowedRoles(row[4] != null ? row[4].toString() : null);
+				result.add(new ApiBiDashboard(slug, label, description, true, sortOrder, roles));
+			}
+			return result.isEmpty() ? List.of() : List.copyOf(result);
+		} catch (Exception ex) {
+			log.warn("Failed reading bi_catalog.official_dashboard for org='{}', falling back to Java catalog: {}", org, ex.getMessage());
+			return List.of();
+		}
+	}
+
+	@SuppressWarnings("unchecked")
+	private List<String> loadAllowedDatasetsFromDb(String org) {
+		if (!hasBiCatalogTables()) {
+			return List.of();
+		}
+		try {
+			List<Object> rows = em.createNativeQuery(
+							"SELECT dataset_key " +
+									"FROM bi_catalog.allowed_dataset " +
+									"WHERE organization_slug = :org AND enabled = TRUE " +
+									"ORDER BY sort_order ASC, dataset_key ASC"
+					)
+					.setParameter("org", org)
+					.getResultList();
+			List<String> result = new ArrayList<>();
+			for (Object row : rows) {
+				if (row == null) {
+					continue;
+				}
+				String key = normalize(row.toString());
+				if (isForbiddenDatasetForOrganization(org, key)) {
+					log.warn("Ignoring forbidden/cross-tenant bi_catalog.allowed_dataset row key='{}' for org='{}'", key, org);
+					continue;
+				}
+				result.add(key);
+			}
+			return result.isEmpty() ? List.of() : List.copyOf(result);
+		} catch (Exception ex) {
+			log.warn("Failed reading bi_catalog.allowed_dataset for org='{}', falling back to Java catalog: {}", org, ex.getMessage());
+			return List.of();
+		}
+	}
+
+	private static boolean isForbiddenDatasetForOrganization(String org, String datasetKey) {
+		if (StringUtils.isBlank(org) || StringUtils.isBlank(datasetKey) || !datasetKey.startsWith("bi.")) {
+			return true;
+		}
+		if ("fortaleza".equals(org)) {
+			return "bi.rpt_cacao_compras_certificadas".equals(datasetKey) || datasetKey.contains("unocace");
+		}
+		if ("unocace".equals(org)) {
+			return datasetKey.contains("fortaleza");
+		}
+		return true;
+	}
+
+	private static List<String> parseAllowedRoles(String rawRoles) {
+		if (StringUtils.isBlank(rawRoles)) {
+			return ALL_COMPANY_ROLES;
+		}
+		List<String> parsed = Arrays.stream(rawRoles.split(","))
+				.map(String::trim)
+				.filter(StringUtils::isNotBlank)
+				.filter(VALID_ALLOWED_ROLES::contains)
+				.distinct()
+				.toList();
+		return parsed.isEmpty() ? ALL_COMPANY_ROLES : parsed;
 	}
 
 	private static final Set<String> FORTALEZA_EXCLUSIVE_SLUG_TOKENS = Set.of(

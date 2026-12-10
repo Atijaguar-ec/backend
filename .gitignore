@@ -158,13 +158,20 @@ $RECYCLE.BIN/
 ### Environment & deployment artifacts
 # Never commit real environment files
 .env
+.env-*
+.env.*
 **/.env
+**/.env-*
+**/.env.*
+**/*.env
 **/.env.local
 ci/.env
 ci/.env.local
+ci/fortaleza/fortaleza-env-staging.env
 
 
 # Keep templates tracked
+!**/.env*.example
 !ci/env-templates/*.example
 
 # Local deployment artifacts

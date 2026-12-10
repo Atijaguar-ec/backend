@@ -8,8 +8,13 @@ import org.flywaydb.database.postgresql.PostgreSQLParser;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Map;
+import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FlywayMigrationParseTest {
@@ -53,6 +58,21 @@ class FlywayMigrationParseTest {
             }
             assertTrue(count > 0, "Migration file " + file + " should have at least 1 SQL statement");
             System.out.println("Verified Flyway parsing for " + file + ": " + count + " statements parsed successfully.");
+        }
+    }
+
+    @Test
+    void testTenantFoldersContainNoSqlMigrations() throws Exception {
+        for (String tenantDir : new String[]{"src/main/resources/db/tenant/fv", "src/main/resources/db/tenant/unocace"}) {
+            Path dir = Paths.get(tenantDir);
+            if (!Files.exists(dir)) {
+                continue;
+            }
+            try (Stream<Path> walk = Files.walk(dir)) {
+                long sqlCount = walk.filter(p -> Files.isRegularFile(p) && p.toString().endsWith(".sql")).count();
+                assertEquals(0L, sqlCount,
+                        "db/tenant/* must not contain .sql files (use db/migration with ${tenant} placeholder instead): " + tenantDir);
+            }
         }
     }
 }
