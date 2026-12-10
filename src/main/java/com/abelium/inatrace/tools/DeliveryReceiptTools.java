@@ -30,6 +30,8 @@ public final class DeliveryReceiptTools {
     public static final String QUOTA_BALANCE_CONFIG_KEY = "enableQuotaBalance";
     public static final String QUOTA_ALERT_THRESHOLD_KEY = "quotaAlertThresholdPercent";
     public static final String PUBLIC_DELIVERY_RECEIPT_CONFIG_KEY = "enablePublicDeliveryReceipt";
+    public static final String QUOTA_BALANCE_BASIS_KEY = "quotaBalanceBasis";
+    public static final String ALLOW_PAST_DELIVERY_DATES_KEY = "allowPastDeliveryDates";
     public static final BigDecimal DEFAULT_QUOTA_ALERT_THRESHOLD_PERCENT = new BigDecimal("80.00");
 
     private DeliveryReceiptTools() {
@@ -139,5 +141,37 @@ public final class DeliveryReceiptTools {
             return false;
         }
         return isTruthy(companyConfiguration.get(PUBLIC_DELIVERY_RECEIPT_CONFIG_KEY));
+    }
+
+    /**
+     * Determina si el cálculo y validación de saldo de cupo debe evaluarse sobre el
+     * peso neto (descontando humedad y defectos) en lugar de la cantidad bruta registrada.
+     * Devuelve {@code true} únicamente si {@code quotaBalanceBasis} es {@code "NET"}.
+     */
+    public static boolean quotaBalanceUsesNetWeight(Map<String, Object> companyConfiguration) {
+        if (companyConfiguration == null) {
+            return false;
+        }
+        Object val = companyConfiguration.get(QUOTA_BALANCE_BASIS_KEY);
+        if (val instanceof String) {
+            return "NET".equalsIgnoreCase(((String) val).trim());
+        }
+        return false;
+    }
+
+    /**
+     * Determina si se permite registrar entregas con fecha anterior a la actual.
+     * Por defecto es {@code true} (si la configuración o la clave están ausentes/null)
+     * para preservar la compatibilidad con organizaciones existentes (ej. Fortaleza del Valle).
+     */
+    public static boolean allowPastDeliveryDates(Map<String, Object> companyConfiguration) {
+        if (companyConfiguration == null) {
+            return true;
+        }
+        Object val = companyConfiguration.get(ALLOW_PAST_DELIVERY_DATES_KEY);
+        if (val == null) {
+            return true;
+        }
+        return isTruthy(val);
     }
 }

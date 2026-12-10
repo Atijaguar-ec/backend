@@ -110,4 +110,47 @@ class DeliveryReceiptToolsTest {
         config.put(DeliveryReceiptTools.PUBLIC_DELIVERY_RECEIPT_CONFIG_KEY, 1);
         assertTrue(DeliveryReceiptTools.isPublicDeliveryReceiptEnabled(config), "Number 1 must be true");
     }
+
+    @Test
+    @DisplayName("quotaBalanceUsesNetWeight: false by default, true only when quotaBalanceBasis is NET")
+    void testQuotaBalanceUsesNetWeight() {
+        assertFalse(DeliveryReceiptTools.quotaBalanceUsesNetWeight(null), "Null config must default to GROSS (false)");
+        assertFalse(DeliveryReceiptTools.quotaBalanceUsesNetWeight(Collections.emptyMap()), "Empty config must default to GROSS (false)");
+
+        Map<String, Object> config = new HashMap<>();
+        config.put(DeliveryReceiptTools.QUOTA_BALANCE_BASIS_KEY, "GROSS");
+        assertFalse(DeliveryReceiptTools.quotaBalanceUsesNetWeight(config), "GROSS must be false");
+
+        config.put(DeliveryReceiptTools.QUOTA_BALANCE_BASIS_KEY, "NET");
+        assertTrue(DeliveryReceiptTools.quotaBalanceUsesNetWeight(config), "'NET' must be true");
+
+        config.put(DeliveryReceiptTools.QUOTA_BALANCE_BASIS_KEY, "  net  ");
+        assertTrue(DeliveryReceiptTools.quotaBalanceUsesNetWeight(config), "'  net  ' must be true");
+
+        config.put(DeliveryReceiptTools.QUOTA_BALANCE_BASIS_KEY, true);
+        assertFalse(DeliveryReceiptTools.quotaBalanceUsesNetWeight(config), "Non-string value must be false");
+    }
+
+    @Test
+    @DisplayName("allowPastDeliveryDates: true by default, false only when explicitly disabled")
+    void testAllowPastDeliveryDates() {
+        assertTrue(DeliveryReceiptTools.allowPastDeliveryDates(null), "Null config must allow past dates");
+        assertTrue(DeliveryReceiptTools.allowPastDeliveryDates(Collections.emptyMap()), "Empty config must allow past dates");
+
+        Map<String, Object> config = new HashMap<>();
+        config.put(DeliveryReceiptTools.ALLOW_PAST_DELIVERY_DATES_KEY, null);
+        assertTrue(DeliveryReceiptTools.allowPastDeliveryDates(config), "Null key must allow past dates");
+
+        config.put(DeliveryReceiptTools.ALLOW_PAST_DELIVERY_DATES_KEY, true);
+        assertTrue(DeliveryReceiptTools.allowPastDeliveryDates(config), "Boolean true must allow past dates");
+
+        config.put(DeliveryReceiptTools.ALLOW_PAST_DELIVERY_DATES_KEY, false);
+        assertFalse(DeliveryReceiptTools.allowPastDeliveryDates(config), "Boolean false must disallow past dates");
+
+        config.put(DeliveryReceiptTools.ALLOW_PAST_DELIVERY_DATES_KEY, "false");
+        assertFalse(DeliveryReceiptTools.allowPastDeliveryDates(config), "String 'false' must disallow past dates");
+
+        config.put(DeliveryReceiptTools.ALLOW_PAST_DELIVERY_DATES_KEY, "NET");
+        assertFalse(DeliveryReceiptTools.allowPastDeliveryDates(config), "Invalid string must disallow past dates");
+    }
 }

@@ -82,7 +82,9 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.text.Normalizer;
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -110,6 +112,8 @@ public class StockOrderService extends BaseService {
     private final CompanyQueries companyQueries;
 
     private final MessageSource messageSource;
+
+    private Clock clock = Clock.system(ZoneId.of("America/Guayaquil"));
 
     @Autowired
     public StockOrderService(FacilityService facilityService,
@@ -1090,9 +1094,12 @@ public class StockOrderService extends BaseService {
                                                   boolean checkCompanyEnrolment) throws ApiException {
 
         StockOrder entity;
+        boolean isNewOrder = apiStockOrder.getId() == null;
+        LocalDate previousProductionDate = null;
 
-        if (apiStockOrder.getId() != null) {
+        if (!isNewOrder) {
             entity = fetchEntity(apiStockOrder.getId(), StockOrder.class);
+            previousProductionDate = entity.getProductionDate();
             entity.setUpdatedBy(fetchEntity(user.getUserId(), User.class));
 
         } else {
@@ -1291,6 +1298,9 @@ public class StockOrderService extends BaseService {
 
                 entity.setProducerUserCustomer(fetchEntity(apiStockOrder.getProducerUserCustomer().getId(), UserCustomer.class));
                 entity.setPurchaseOrder(true);
+
+                // Validate delivery date restriction if configured on the company
+                validateDeliveryDateForPurchaseOrder(entity, isNewOrder, previousProductionDate);
 
                 // Validate quota balance limit if enabled for the company
                 validateQuotaBalanceForPurchaseOrder(entity, apiStockOrder, user);
@@ -2383,6 +2393,23 @@ public class StockOrderService extends BaseService {
         return response;
     }
 
+    private void validateDeliveryDateForPurchaseOrder(StockOrder entity, boolean isNewOrder, LocalDate previousProductionDate) throws ApiException {
+        if (entity.getCompany() == null || DeliveryReceiptTools.allowPastDeliveryDates(entity.getCompany().getConfiguration())) {
+            return;
+        }
+        LocalDate today = LocalDate.now(clock);
+        LocalDate productionDate = entity.getProductionDate();
+        if (isNewOrder) {
+            if (productionDate == null || !today.equals(productionDate)) {
+                throw new ApiException(ApiStatus.VALIDATION_ERROR,
+                        "Solo se permite registrar entregas con la fecha actual.");
+            }
+        } else if (!Objects.equals(productionDate, previousProductionDate) && !today.equals(productionDate)) {
+            throw new ApiException(ApiStatus.VALIDATION_ERROR,
+                    "Solo se permite registrar entregas con la fecha actual.");
+        }
+    }
+
     private void validateQuotaBalanceForPurchaseOrder(StockOrder entity, ApiStockOrder apiStockOrder, CustomUserDetails user) throws ApiException {
         if (entity.getCompany() == null || !com.abelium.inatrace.tools.DeliveryReceiptTools.quotaBalanceEnabled(entity.getCompany().getConfiguration())) {
             return;
@@ -2409,12 +2436,22 @@ public class StockOrderService extends BaseService {
                     "El agricultor no tiene saldo de cupo disponible para este año calendario.");
         }
 
-        BigDecimal currentQuantity = entity.getTotalGrossQuantity() != null ? entity.getTotalGrossQuantity() :
-                (entity.getNetQuantity() != null ? entity.getNetQuantity() : entity.getTotalQuantity());
+        boolean useNetWeight = DeliveryReceiptTools.quotaBalanceUsesNetWeight(entity.getCompany().getConfiguration());
+        BigDecimal currentQuantity;
+        if (useNetWeight) {
+            currentQuantity = entity.getNetQuantity() != null ? entity.getNetQuantity() :
+                    (entity.getTotalQuantity() != null ? entity.getTotalQuantity() : entity.getTotalGrossQuantity());
+        } else {
+            currentQuantity = entity.getTotalGrossQuantity() != null ? entity.getTotalGrossQuantity() :
+                    (entity.getNetQuantity() != null ? entity.getNetQuantity() : entity.getTotalQuantity());
+        }
 
         if (currentQuantity != null && currentQuantity.compareTo(remaining) > 0) {
+            String messagePrefix = useNetWeight
+                    ? "El peso neto a entregar ("
+                    : "La cantidad a entregar (";
             throw new ApiException(ApiStatus.VALIDATION_ERROR,
-                    "La cantidad a entregar (" + currentQuantity.setScale(2, RoundingMode.HALF_UP) + " " + balance.getUnit() +
+                    messagePrefix + currentQuantity.setScale(2, RoundingMode.HALF_UP) + " " + balance.getUnit() +
                     ") supera el saldo de cupo disponible (" + remaining.setScale(2, RoundingMode.HALF_UP) + " " + balance.getUnit() + ").");
         }
     }

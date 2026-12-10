@@ -37,7 +37,10 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -1058,6 +1061,208 @@ class StockOrderServiceTest {
 
         assertDoesNotThrow(() ->
                 ReflectionTestUtils.invokeMethod(stockOrderService, "validateQuotaBalanceForPurchaseOrder", entity, null, null)
+        );
+    }
+
+    @Test
+    @DisplayName("validateQuotaBalance (NET): passes when gross exceeds balance (800 > 794) but net weight is within balance (319.60 <= 794)")
+    void validateQuotaBalance_netBasis_grossExceedsButNetWithinRemaining_passes() {
+        com.abelium.inatrace.db.entities.company.Company company = new com.abelium.inatrace.db.entities.company.Company();
+        ReflectionTestUtils.setField(company, "id", 1L);
+        company.setConfiguration(Map.of("enableQuotaBalance", true, "quotaBalanceBasis", "NET"));
+        when(entityManager.find(eq(com.abelium.inatrace.db.entities.company.Company.class), eq(1L))).thenReturn(company);
+
+        com.abelium.inatrace.db.entities.common.UserCustomer farmer = new com.abelium.inatrace.db.entities.common.UserCustomer();
+        ReflectionTestUtils.setField(farmer, "id", 97L);
+
+        com.abelium.inatrace.db.entities.common.Plot plot = new com.abelium.inatrace.db.entities.common.Plot();
+        plot.setPlotName("LOTE-4");
+        plot.setProductionEstimate(new BigDecimal("10.00")); // 1000 lb
+        farmer.setPlots(Set.of(plot));
+        when(entityManager.find(eq(com.abelium.inatrace.db.entities.common.UserCustomer.class), eq(97L))).thenReturn(farmer);
+
+        TypedQuery<BigDecimal> mockQuery = mock(TypedQuery.class);
+        when(mockQuery.setParameter(anyString(), any())).thenReturn(mockQuery);
+        // Delivered 206 lb, remaining is 794 lb
+        when(mockQuery.getSingleResult()).thenReturn(new BigDecimal("206.00"));
+        when(entityManager.createQuery(anyString(), eq(BigDecimal.class))).thenReturn(mockQuery);
+
+        StockOrder entity = new StockOrder();
+        entity.setCompany(company);
+        entity.setProducerUserCustomer(farmer);
+        entity.setParcelLot("LOTE-4");
+        entity.setTotalGrossQuantity(new BigDecimal("800.00"));
+        entity.setNetQuantity(new BigDecimal("319.60"));
+
+        assertDoesNotThrow(() ->
+                ReflectionTestUtils.invokeMethod(stockOrderService, "validateQuotaBalanceForPurchaseOrder", entity, null, null)
+        );
+    }
+
+    @Test
+    @DisplayName("validateQuotaBalance (NET): throws exception when net weight exceeds remaining balance")
+    void validateQuotaBalance_netBasis_netExceedsRemaining_throwsException() {
+        com.abelium.inatrace.db.entities.company.Company company = new com.abelium.inatrace.db.entities.company.Company();
+        ReflectionTestUtils.setField(company, "id", 1L);
+        company.setConfiguration(Map.of("enableQuotaBalance", true, "quotaBalanceBasis", "NET"));
+        when(entityManager.find(eq(com.abelium.inatrace.db.entities.company.Company.class), eq(1L))).thenReturn(company);
+
+        com.abelium.inatrace.db.entities.common.UserCustomer farmer = new com.abelium.inatrace.db.entities.common.UserCustomer();
+        ReflectionTestUtils.setField(farmer, "id", 97L);
+
+        com.abelium.inatrace.db.entities.common.Plot plot = new com.abelium.inatrace.db.entities.common.Plot();
+        plot.setPlotName("LOTE-4");
+        plot.setProductionEstimate(new BigDecimal("10.00")); // 1000 lb
+        farmer.setPlots(Set.of(plot));
+        when(entityManager.find(eq(com.abelium.inatrace.db.entities.common.UserCustomer.class), eq(97L))).thenReturn(farmer);
+
+        TypedQuery<BigDecimal> mockQuery = mock(TypedQuery.class);
+        when(mockQuery.setParameter(anyString(), any())).thenReturn(mockQuery);
+        when(mockQuery.getSingleResult()).thenReturn(new BigDecimal("206.00")); // remaining 794 lb
+        when(entityManager.createQuery(anyString(), eq(BigDecimal.class))).thenReturn(mockQuery);
+
+        StockOrder entity = new StockOrder();
+        entity.setCompany(company);
+        entity.setProducerUserCustomer(farmer);
+        entity.setParcelLot("LOTE-4");
+        entity.setTotalGrossQuantity(new BigDecimal("900.00"));
+        entity.setNetQuantity(new BigDecimal("800.00")); // 800 > 794 remaining!
+
+        Throwable thrown = assertThrows(Throwable.class, () ->
+                ReflectionTestUtils.invokeMethod(stockOrderService, "validateQuotaBalanceForPurchaseOrder", entity, null, null)
+        );
+        Throwable cause = thrown.getCause() != null ? thrown.getCause() : thrown;
+        assertTrue(cause instanceof ApiException);
+        assertTrue(cause.getMessage().contains("supera el saldo de cupo disponible"));
+    }
+
+    @Test
+    @DisplayName("validateQuotaBalance (GROSS default): still rejects when gross exceeds remaining even if net is lower (FV invariant)")
+    void validateQuotaBalance_grossDefault_grossExceedsEvenIfNetLower_throwsException() {
+        com.abelium.inatrace.db.entities.company.Company company = new com.abelium.inatrace.db.entities.company.Company();
+        ReflectionTestUtils.setField(company, "id", 5L);
+        company.setConfiguration(Map.of("enableQuotaBalance", true)); // no quotaBalanceBasis key -> GROSS
+        when(entityManager.find(eq(com.abelium.inatrace.db.entities.company.Company.class), eq(5L))).thenReturn(company);
+
+        com.abelium.inatrace.db.entities.common.UserCustomer farmer = new com.abelium.inatrace.db.entities.common.UserCustomer();
+        ReflectionTestUtils.setField(farmer, "id", 123L);
+
+        com.abelium.inatrace.db.entities.common.Plot plot = new com.abelium.inatrace.db.entities.common.Plot();
+        plot.setPlotName("Finca San Antonio");
+        plot.setProductionEstimate(new BigDecimal("10.00")); // 1000 lb
+        farmer.setPlots(Set.of(plot));
+        when(entityManager.find(eq(com.abelium.inatrace.db.entities.common.UserCustomer.class), eq(123L))).thenReturn(farmer);
+
+        TypedQuery<BigDecimal> mockQuery = mock(TypedQuery.class);
+        when(mockQuery.setParameter(anyString(), any())).thenReturn(mockQuery);
+        when(mockQuery.getSingleResult()).thenReturn(new BigDecimal("206.00")); // remaining 794 lb
+        when(entityManager.createQuery(anyString(), eq(BigDecimal.class))).thenReturn(mockQuery);
+
+        StockOrder entity = new StockOrder();
+        entity.setCompany(company);
+        entity.setProducerUserCustomer(farmer);
+        entity.setParcelLot("Finca San Antonio");
+        entity.setTotalGrossQuantity(new BigDecimal("800.00"));
+        entity.setNetQuantity(new BigDecimal("319.60"));
+
+        Throwable thrown = assertThrows(Throwable.class, () ->
+                ReflectionTestUtils.invokeMethod(stockOrderService, "validateQuotaBalanceForPurchaseOrder", entity, null, null)
+        );
+        Throwable cause = thrown.getCause() != null ? thrown.getCause() : thrown;
+        assertTrue(cause instanceof ApiException);
+        assertTrue(cause.getMessage().contains("supera el saldo de cupo disponible"));
+    }
+
+    @Test
+    @DisplayName("validateDeliveryDateForPurchaseOrder: allows past dates when config key is absent (default true)")
+    void validateDeliveryDate_defaultConfig_allowsPastDate() {
+        ReflectionTestUtils.setField(stockOrderService, "clock",
+                Clock.fixed(Instant.parse("2026-12-10T15:00:00Z"), ZoneId.of("America/Guayaquil")));
+        com.abelium.inatrace.db.entities.company.Company company = new com.abelium.inatrace.db.entities.company.Company();
+        company.setConfiguration(Collections.emptyMap());
+
+        StockOrder entity = new StockOrder();
+        entity.setCompany(company);
+        entity.setProductionDate(LocalDate.of(2026, 12, 9));
+
+        assertDoesNotThrow(() ->
+                ReflectionTestUtils.invokeMethod(stockOrderService, "validateDeliveryDateForPurchaseOrder", entity, true, null)
+        );
+    }
+
+    @Test
+    @DisplayName("validateDeliveryDateForPurchaseOrder: rejects yesterday and tomorrow on new delivery when allowPastDeliveryDates=false")
+    void validateDeliveryDate_locked_rejectsPastAndFutureOnNew() {
+        ReflectionTestUtils.setField(stockOrderService, "clock",
+                Clock.fixed(Instant.parse("2026-12-10T15:00:00Z"), ZoneId.of("America/Guayaquil")));
+        com.abelium.inatrace.db.entities.company.Company company = new com.abelium.inatrace.db.entities.company.Company();
+        company.setConfiguration(Map.of("allowPastDeliveryDates", false));
+
+        StockOrder yesterday = new StockOrder();
+        yesterday.setCompany(company);
+        yesterday.setProductionDate(LocalDate.of(2026, 12, 9));
+        Throwable t1 = assertThrows(Throwable.class, () ->
+                ReflectionTestUtils.invokeMethod(stockOrderService, "validateDeliveryDateForPurchaseOrder", yesterday, true, null)
+        );
+        assertTrue((t1.getCause() != null ? t1.getCause() : t1) instanceof ApiException);
+
+        StockOrder tomorrow = new StockOrder();
+        tomorrow.setCompany(company);
+        tomorrow.setProductionDate(LocalDate.of(2026, 12, 11));
+        Throwable t2 = assertThrows(Throwable.class, () ->
+                ReflectionTestUtils.invokeMethod(stockOrderService, "validateDeliveryDateForPurchaseOrder", tomorrow, true, null)
+        );
+        assertTrue((t2.getCause() != null ? t2.getCause() : t2) instanceof ApiException);
+    }
+
+    @Test
+    @DisplayName("validateDeliveryDateForPurchaseOrder: allows today, allows unchanged past date on edit, rejects changing date to past on edit")
+    void validateDeliveryDate_locked_allowsTodayAndUnchangedEdit_rejectsChangedEdit() {
+        ReflectionTestUtils.setField(stockOrderService, "clock",
+                Clock.fixed(Instant.parse("2026-12-10T15:00:00Z"), ZoneId.of("America/Guayaquil")));
+        com.abelium.inatrace.db.entities.company.Company company = new com.abelium.inatrace.db.entities.company.Company();
+        company.setConfiguration(Map.of("allowPastDeliveryDates", false));
+
+        StockOrder todayOrder = new StockOrder();
+        todayOrder.setCompany(company);
+        todayOrder.setProductionDate(LocalDate.of(2026, 12, 10));
+        assertDoesNotThrow(() ->
+                ReflectionTestUtils.invokeMethod(stockOrderService, "validateDeliveryDateForPurchaseOrder", todayOrder, true, null)
+        );
+
+        // Editing an existing past order without changing its date -> passes
+        StockOrder unchangedPast = new StockOrder();
+        unchangedPast.setCompany(company);
+        unchangedPast.setProductionDate(LocalDate.of(2026, 12, 1));
+        assertDoesNotThrow(() ->
+                ReflectionTestUtils.invokeMethod(stockOrderService, "validateDeliveryDateForPurchaseOrder", unchangedPast, false, LocalDate.of(2026, 12, 1))
+        );
+
+        // Editing an existing order and changing date to yesterday -> rejects
+        StockOrder changedToYesterday = new StockOrder();
+        changedToYesterday.setCompany(company);
+        changedToYesterday.setProductionDate(LocalDate.of(2026, 12, 9));
+        Throwable t = assertThrows(Throwable.class, () ->
+                ReflectionTestUtils.invokeMethod(stockOrderService, "validateDeliveryDateForPurchaseOrder", changedToYesterday, false, LocalDate.of(2026, 12, 1))
+        );
+        assertTrue((t.getCause() != null ? t.getCause() : t) instanceof ApiException);
+    }
+
+    @Test
+    @DisplayName("validateDeliveryDateForPurchaseOrder: uses America/Guayaquil timezone (23:30 local = 04:30Z next day)")
+    void validateDeliveryDate_locked_respectsGuayaquilTimezone() {
+        // 2026-12-11T04:30:00Z is 2026-12-10 23:30 in America/Guayaquil (UTC-5)
+        ReflectionTestUtils.setField(stockOrderService, "clock",
+                Clock.fixed(Instant.parse("2026-12-11T04:30:00Z"), ZoneId.of("America/Guayaquil")));
+        com.abelium.inatrace.db.entities.company.Company company = new com.abelium.inatrace.db.entities.company.Company();
+        company.setConfiguration(Map.of("allowPastDeliveryDates", false));
+
+        StockOrder order = new StockOrder();
+        order.setCompany(company);
+        order.setProductionDate(LocalDate.of(2026, 12, 10));
+
+        assertDoesNotThrow(() ->
+                ReflectionTestUtils.invokeMethod(stockOrderService, "validateDeliveryDateForPurchaseOrder", order, true, null)
         );
     }
 
