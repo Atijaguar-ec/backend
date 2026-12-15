@@ -1,0 +1,279 @@
+# ============================================================================
+# 🍫 Backend CI/CD - UNOCACE (Producción)
+# ============================================================================
+# Despliega el backend de UNOCACE en producción (${{ secrets.PROD_UNOCACE_HOST }} / /opt/inatrace/prod)
+# al hacer push a `main`.
+#
+# Garantías anti-regresión:
+# - Gate obligatorio de pruebas contra PostgreSQL 16 (`mvn clean test -B`).
+# - Respaldo previo automático (`pg_dump -Fc` + `app.jar`) en `/opt/inatrace/backups/backend-ci/`.
+# - NO sobrescribe `docker-compose.prod.yml` ni los secretos de `/opt/inatrace/prod/.env`.
+# - Construcción local en el servidor sobre `/opt/inatrace/prod/Dockerfile` y recreación con Compose.
+# ============================================================================
+
+name: 🍫 Backend UNOCACE (Producción)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "src/**"
+      - "pom.xml"
+      - "Dockerfile"
+      - "ci/unocace/**"
+      - ".github/workflows/deploy-backend-unocace-prod.yml"
+  workflow_dispatch:
+    inputs:
+      skip_quality:
+        description: "Omitir pruebas"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: unocace-be-prod
+  cancel-in-progress: false
+
+env:
+  JAVA_VERSION: "17"
+  REMOTE_DIR: /opt/inatrace/prod
+
+jobs:
+  quality:
+    name: 🔍 Code Quality
+    runs-on: ubuntu-latest
+    if: ${{ !inputs.skip_quality }}
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: inatrace
+          POSTGRES_USER: inatrace
+          POSTGRES_PASSWORD: inatrace
+        ports:
+          - 5432:5432
+        options: --health-cmd="pg_isready -U inatrace" --health-interval=10s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: "temurin"
+          cache: maven
+      - name: 🔍 Run tests
+        run: mvn clean test -B
+
+  build:
+    name: 🏗️ Build jar (producción)
+    runs-on: ubuntu-latest
+    needs: [quality]
+    if: ${{ !cancelled() && (needs.quality.result == 'success' || needs.quality.result == 'skipped') }}
+    outputs:
+      deploy-tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: "temurin"
+          cache: maven
+
+      - name: 🏷️ Generate tag
+        id: meta
+        run: echo "tag=prod-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: 📦 Build with Maven
+        run: mvn clean package -DskipTests -B
+
+      - name: 📦 Select executable fat JAR
+        run: |
+          JAR=$(find target -maxdepth 1 -name 'coffee-backend-*.jar' ! -name '*.original' ! -name '*-sources.jar' ! -name '*-javadoc.jar' | head -n 1)
+          echo "Selected JAR: $JAR"
+          test -n "$JAR" && test -f "$JAR"
+          cp "$JAR" target/app.jar
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-jar-prod
+          path: target/app.jar
+          retention-days: 3
+
+  deploy:
+    name: 🚀 Deploy UNOCACE Producción
+    runs-on: ubuntu-latest
+    needs: [build]
+    environment:
+      name: unocace-production
+      url: https://inatrace.unocace.com
+    steps:
+      - name: 🔐 Preflight secrets
+        run: |
+          missing=0
+          [ -z "${{ secrets.PROD_UNOCACE_HOST }}" ] && echo "❌ PROD_UNOCACE_HOST" && missing=1
+          [ -z "${{ secrets.PROD_UNOCACE_USER }}" ] && echo "❌ PROD_UNOCACE_USER" && missing=1
+          [ -z "${{ secrets.PROD_UNOCACE_SSH_KEY }}" ] && echo "❌ PROD_UNOCACE_SSH_KEY" && missing=1
+          [ "$missing" -ne 0 ] && exit 1
+          echo "✅ Secrets SSH de producción presentes"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-jar-prod
+          path: .
+
+      - name: 🔑 Configurar acceso SSH
+        env:
+          PROD_HOST: ${{ secrets.PROD_UNOCACE_HOST }}
+          PROD_SSH_KEY: ${{ secrets.PROD_UNOCACE_SSH_KEY }}
+        run: |
+          set -e
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$PROD_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H "$PROD_HOST" >> ~/.ssh/known_hosts
+
+      - name: 💾 Respaldo previo de BD y app.jar en producción
+        env:
+          PROD_HOST: ${{ secrets.PROD_UNOCACE_HOST }}
+          PROD_USER: ${{ secrets.PROD_UNOCACE_USER }}
+        run: |
+          set -e
+          ssh "${PROD_USER}@${PROD_HOST}" '
+            set -e
+            BACKUP_DIR=/opt/inatrace/backups/backend-ci
+            mkdir -p "$BACKUP_DIR"
+            TS=$(date -u +%Y%m%dT%H%M%SZ)
+            docker exec inatrace-pg-prod-unocace sh -lc "pg_dump -Fc -U \"\$POSTGRES_USER\" \"\$POSTGRES_DB\"" > "$BACKUP_DIR/pg-pre-deploy-$TS.dump"
+            test -s "$BACKUP_DIR/pg-pre-deploy-$TS.dump"
+            if [ -f "/opt/inatrace/prod/app.jar" ]; then
+              cp -a /opt/inatrace/prod/app.jar "$BACKUP_DIR/app-pre-deploy-$TS.jar"
+            fi
+            ls -1t "$BACKUP_DIR"/pg-pre-deploy-*.dump 2>/dev/null | tail -n +11 | xargs -r rm -f
+            ls -1t "$BACKUP_DIR"/app-pre-deploy-*.jar 2>/dev/null | tail -n +6 | xargs -r rm -f
+            echo "✅ Respaldo previo completo en $BACKUP_DIR ($TS)"
+          '
+
+      - name: 📤 Subir app.jar.new de forma atómica
+        env:
+          PROD_HOST: ${{ secrets.PROD_UNOCACE_HOST }}
+          PROD_USER: ${{ secrets.PROD_UNOCACE_USER }}
+        run: |
+          set -e
+          scp app.jar "${PROD_USER}@${PROD_HOST}:${{ env.REMOTE_DIR }}/app.jar.new"
+
+      - name: 🏗️ Build imagen local, actualizar TAG y recrear backend
+        env:
+          PROD_HOST: ${{ secrets.PROD_UNOCACE_HOST }}
+          PROD_USER: ${{ secrets.PROD_UNOCACE_USER }}
+          DEPLOY_TAG: ${{ needs.build.outputs.deploy-tag }}
+        run: |
+          set -e
+          ssh "${PROD_USER}@${PROD_HOST}" "bash -s -- '$DEPLOY_TAG'" <<'REMOTE_DEPLOY'
+          set -euo pipefail
+          TAG="$1"
+          BE_DIR="/opt/inatrace/prod"
+          BE_CONTAINER="inatrace-api-prod-unocace"
+          IMAGE_NAME="inatrace-backend-unocace"
+
+          mv "${BE_DIR}/app.jar.new" "${BE_DIR}/app.jar"
+          docker build -t "${IMAGE_NAME}:${TAG}" "${BE_DIR}"
+
+          python3 - "${BE_DIR}/.env" "${IMAGE_NAME}" "${TAG}" <<'PY'
+          import sys
+          from pathlib import Path
+
+          env_path = Path(sys.argv[1])
+          img_name = sys.argv[2]
+          tag = sys.argv[3]
+
+          lines = env_path.read_text(encoding="utf-8").splitlines()
+          out = []
+          has_plain_img = False
+          has_plain_tag = False
+          for line in lines:
+              s = line.strip()
+              if s.startswith("export IMAGE_NAME="):
+                  out.append(f"export IMAGE_NAME={img_name}")
+              elif s.startswith("export TAG="):
+                  out.append(f"export TAG={tag}")
+              elif s.startswith("IMAGE_NAME="):
+                  out.append(f"IMAGE_NAME={img_name}")
+                  has_plain_img = True
+              elif s.startswith("TAG="):
+                  out.append(f"TAG={tag}")
+                  has_plain_tag = True
+              else:
+                  out.append(line)
+
+          if not has_plain_img:
+              out.append(f"IMAGE_NAME={img_name}")
+          if not has_plain_tag:
+              out.append(f"TAG={tag}")
+
+          env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+          PY
+          chmod 600 "${BE_DIR}/.env"
+
+          set -a
+          # shellcheck disable=SC1091
+          source "${BE_DIR}/.env"
+          set +a
+
+          if docker ps -a --format '{{.Names}}' | grep -qx "$BE_CONTAINER"; then
+            compose_proj="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$BE_CONTAINER" 2>/dev/null || true)"
+            if [[ -z "$compose_proj" ]]; then
+              docker stop "$BE_CONTAINER" >/dev/null 2>&1 || true
+              docker rm "$BE_CONTAINER" >/dev/null
+            fi
+          fi
+
+          docker compose -f "${BE_DIR}/docker-compose.prod.yml" --env-file "${BE_DIR}/.env" up -d --no-deps --force-recreate inatrace-backend
+          REMOTE_DEPLOY
+
+      - name: ⏳ Verificación de salud, Flyway, Swagger bloqueado y limpieza de imágenes
+        env:
+          PROD_HOST: ${{ secrets.PROD_UNOCACE_HOST }}
+          PROD_USER: ${{ secrets.PROD_UNOCACE_USER }}
+          DEPLOY_TAG: ${{ needs.build.outputs.deploy-tag }}
+        run: |
+          set -e
+          ssh "${PROD_USER}@${PROD_HOST}" "bash -s -- '$DEPLOY_TAG'" <<'REMOTE_VERIFY'
+          set -euo pipefail
+          BE_CONTAINER="inatrace-api-prod-unocace"
+          IMAGE_NAME="inatrace-backend-unocace"
+          CURRENT_TAG="$1"
+
+          ready=0
+          for i in $(seq 1 36); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8082/actuator/health || echo 000)"
+            hst="$(docker inspect -f '{{.State.Health.Status}}' "$BE_CONTAINER" 2>/dev/null || echo unknown)"
+            if [[ ( "$code" == "200" || "$code" == "401" ) && "$hst" == "healthy" ]]; then
+              echo "✅ Backend saludable (HTTP=$code health=$hst intento=$i)"
+              ready=1
+              break
+            fi
+            echo "⏳ Esperando backend (HTTP=$code health=$hst intento=$i/36)..."
+            sleep 5
+          done
+
+          if [[ "$ready" -ne 1 ]]; then
+            docker logs "$BE_CONTAINER" --tail 80
+            exit 1
+          fi
+
+          flyway_check="$(docker exec inatrace-pg-prod-unocace sh -lc 'psql -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT '\''FLYWAY_LATEST='\'' || (SELECT version FROM schema_version ORDER BY installed_rank DESC LIMIT 1) || '\''|FAILED='\'' || count(*) FILTER (WHERE NOT success) FROM schema_version;"')"
+          echo "$flyway_check"
+          echo "$flyway_check" | grep -q '|FAILED=0$'
+
+          sw_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://inatrace.unocace.com/api/swagger-ui/index.html || echo 000)"
+          echo "SWAGGER_HTTP=$sw_code"
+          [[ "$sw_code" == "401" || "$sw_code" == "403" || "$sw_code" == "404" ]]
+
+          # Retener últimas 3 imágenes inatrace-backend-unocace:prod-* para rollback rápido
+          mapfile -t old_imgs < <(docker images "${IMAGE_NAME}" --format '{{.Tag}}|{{.CreatedAt}}' | awk -F'|' '$1 ~ /^prod-/ {print $1}' | grep -Fxv "$CURRENT_TAG" | tail -n +3)
+          for t in "${old_imgs[@]}"; do
+            docker rmi "${IMAGE_NAME}:${t}" >/dev/null 2>&1 || true
+          done
+          echo "✅ Verificación completa de producción OK"
+          REMOTE_VERIFY
