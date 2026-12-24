@@ -27,9 +27,9 @@ class BiOfficialCatalogTest {
 	@Test
 	void fallsBackToJavaCatalogWhenEntityManagerIsNullOrSchemaMissing() {
 		BiOfficialCatalog noEmCatalog = new BiOfficialCatalog();
-		assertEquals(6, noEmCatalog.getOfficialDashboards("unocace", "staging").size());
+		assertEquals(8, noEmCatalog.getOfficialDashboards("unocace", "staging").size());
 		assertEquals(7, noEmCatalog.getOfficialDashboards("fortaleza", "staging").size());
-		assertEquals(10, noEmCatalog.getAllowedDatasets("unocace").size());
+		assertEquals(17, noEmCatalog.getAllowedDatasets("unocace").size());
 		assertEquals(5, noEmCatalog.getAllowedDatasets("fortaleza").size());
 
 		Query regclassQuery = mock(Query.class);
@@ -39,8 +39,10 @@ class BiOfficialCatalogTest {
 
 		BiOfficialCatalog missingSchemaCatalog = new BiOfficialCatalog(em);
 		List<ApiBiDashboard> unocaceDashboards = missingSchemaCatalog.getOfficialDashboards("unocace", "staging");
-		assertEquals(6, unocaceDashboards.size());
+		assertEquals(8, unocaceDashboards.size());
 		assertTrue(unocaceDashboards.stream().anyMatch(d -> "unocace-cacao-compras-certificadas-staging".equals(d.slug)));
+		assertTrue(unocaceDashboards.stream().anyMatch(d -> "unocace-cacao-cupos-organicos-staging".equals(d.slug)));
+		assertTrue(unocaceDashboards.stream().anyMatch(d -> "unocace-cacao-eudr-staging".equals(d.slug)));
 		assertEquals(7, missingSchemaCatalog.getOfficialDashboards("fortaleza", "staging").size());
 	}
 
@@ -115,6 +117,20 @@ class BiOfficialCatalogTest {
 						"Prohibido en Fortaleza",
 						99,
 						"USER"
+				},
+				new Object[]{
+						"fortaleza-cacao-cupos-organicos-staging",
+						"Cupos contaminado",
+						"Prohibido en Fortaleza",
+						100,
+						"USER"
+				},
+				new Object[]{
+						"fortaleza-cacao-eudr-staging",
+						"EUDR contaminado",
+						"Prohibido en Fortaleza",
+						101,
+						"USER"
 				}
 		));
 
@@ -122,7 +138,9 @@ class BiOfficialCatalogTest {
 		when(datasetQuery.setParameter(eq("org"), eq("fortaleza"))).thenReturn(datasetQuery);
 		when(datasetQuery.getResultList()).thenReturn(List.of(
 				"bi.rpt_cacao_beneficio_fortaleza",
-				"bi.rpt_cacao_compras_certificadas"
+				"bi.rpt_cacao_compras_certificadas",
+				"bi.rpt_cacao_cupos_organicos_unocace_trazabilidad",
+				"bi.rpt_cacao_eudr_unocace_lotes"
 		));
 
 		when(em.createNativeQuery(argThat(sql -> sql != null && sql.contains("to_regclass"))))

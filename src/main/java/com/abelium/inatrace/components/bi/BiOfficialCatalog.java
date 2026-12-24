@@ -57,7 +57,14 @@ public class BiOfficialCatalog {
 			"bi.rpt_cacao_capacity_anomalies",
 			"bi.rpt_cacao_payment_reconciliation",
 			"bi.rpt_cacao_agrocalidad_guia",
-			"bi.rpt_cacao_compras_certificadas"
+			"bi.rpt_cacao_compras_certificadas",
+			"bi.rpt_cacao_cupos_organicos_unocace_indicadores",
+			"bi.rpt_cacao_cupos_organicos_unocace_trazabilidad",
+			"bi.rpt_cacao_cupos_organicos_unocace_mensual",
+			"bi.rpt_cacao_eudr_unocace_resumen",
+			"bi.rpt_cacao_eudr_unocace_lotes",
+			"bi.rpt_cacao_eudr_unocace_parcelas",
+			"bi.rpt_cacao_eudr_unocace_lote_parcelas"
 	);
 
 	public List<ApiBiDashboard> getOfficialDashboards(String organizationSlug, String environment) {
@@ -149,6 +156,22 @@ public class BiOfficialCatalog {
 							"Desglose por certificación (Orgánico, Transición, Convencional Fairtrade).",
 							true,
 							20,
+							ALL_COMPANY_ROLES
+					),
+					new ApiBiDashboard(
+							"unocace-cacao-cupos-organicos-" + env,
+							"Control de Cupos Orgánicos (UE 2018/848)",
+							"Seguimiento de cupos anuales, alertas 80-99%/100% y tope $27,000 (ciclo 2026-2027).",
+							true,
+							25,
+							ALL_COMPANY_ROLES
+					),
+					new ApiBiDashboard(
+							"unocace-cacao-eudr-" + env,
+							"Cumplimiento EUDR (UE 2023/1115)",
+							"Auditoría geodésica Art. 9, estado satelital Whisp y trazabilidad DAG lote-parcela.",
+							true,
+							28,
 							ALL_COMPANY_ROLES
 					),
 					new ApiBiDashboard(
@@ -335,6 +358,8 @@ public class BiOfficialCatalog {
 
 	private static final Set<String> UNOCACE_EXCLUSIVE_SLUG_TOKENS = Set.of(
 			"compras-certificadas",
+			"cupos-organicos",
+			"eudr",
 			"agrocalidad-guia",
 			"acopio-calidad",
 			"procesos-rendimientos",

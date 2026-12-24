@@ -380,9 +380,11 @@ class BiReportsServiceTest {
 		assertEquals("unocace", catalog.organizationSlug);
 		assertEquals("", catalog.supersetDomain);
 		assertFalse(catalog.studioEnabled);
-		assertEquals(6, catalog.dashboards.size());
+		assertEquals(8, catalog.dashboards.size());
 		assertTrue(catalog.dashboards.stream().allMatch(d -> d.slug.startsWith("unocace-cacao-")));
 		assertTrue(catalog.dashboards.stream().anyMatch(d -> d.slug.contains("compras-certificadas")));
+		assertTrue(catalog.dashboards.stream().anyMatch(d -> d.slug.contains("cupos-organicos")));
+		assertTrue(catalog.dashboards.stream().anyMatch(d -> d.slug.contains("eudr")));
 		assertTrue(catalog.dashboards.stream().noneMatch(d -> d.slug.contains("fortaleza")));
 		assertTrue(catalog.allowedDatasets.stream().noneMatch(ds -> ds.contains("fortaleza")));
 	}
