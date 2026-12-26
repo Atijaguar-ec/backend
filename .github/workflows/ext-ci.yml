@@ -1,0 +1,43 @@
+name: "EXT CI (MySQL 8.4 + PostgreSQL 18 + Upstream Guards)"
+
+on:
+  pull_request:
+    branches: [main, agstack_ec]
+  push:
+    branches: [main, agstack_ec, "upgrade/**", "integration/**"]
+
+concurrency:
+  group: ext-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  guards-and-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+      - name: Verify upstream delta and monitored core hashes
+        run: |
+          bash scripts/ext/check-upstream-delta.sh
+          bash scripts/ext/check-forked-sources.sh
+      - name: Run full verification on MySQL 8.4
+        run: mvn -B clean verify
+      - name: Run ext & PostgreSQL 18 validation suite
+        env:
+          INATRACE_TEST_DB: postgresql
+        run: |
+          mvn -B -Dtest=PostgreSqlFreshInstallTest,ExtArchitectureTest,ExtSchemaValidationTest,ExtVanillaProfileIsolationTest,ExtApiRouteInventoryTest,ExtApiAuthTest,ExtQuotaInheritedBehaviorTest,ExtIntakeAndCancellationTest test
