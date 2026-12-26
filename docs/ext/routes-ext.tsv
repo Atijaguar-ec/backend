@@ -9,6 +9,7 @@ GET	/api/ext/whisp/plots/{plotId}/analysis	ExtWhispController#getLatestPlotAnaly
 GET	/api/public/ext/delivery-receipt/{id}	ExtPublicDeliveryReceiptController#getPublicDeliveryReceipt
 POST	/api/ext/stock-order/{id}/cancel	ExtStockOrderCancellationController#cancelStockOrder
 POST	/api/ext/traceability/processing-sync	ExtProcessingSyncController#syncProcessingOrder
+POST	/api/ext/traceability/semi-product-sync	ExtProcessingSyncController#syncSemiProduct
 POST	/api/ext/whisp/plots/{plotId}/analysis	ExtWhispController#analyzePlot
 PUT	/api/ext/company/{id}/plots/{plotId}/metadata	ExtCompanySettingsController#upsertPlotMetadata
 PUT	/api/ext/company/{id}/settings	ExtCompanySettingsController#updateCompanySettings

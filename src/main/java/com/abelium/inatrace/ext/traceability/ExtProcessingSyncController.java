@@ -36,4 +36,12 @@ public class ExtProcessingSyncController {
             throws ApiException {
         return new ApiResponse<>(syncService.syncProcessingOrder(idempotencyKey, request, authUser, language));
     }
+
+    @PostMapping("/semi-product-sync")
+    @Operation(summary = "Idempotently register a catalog semi-product and link it to company value chains and action.")
+    public ApiResponse<ApiExtSemiProductSyncResponse> syncSemiProduct(
+            @Valid @RequestBody ApiExtSemiProductSyncRequest request,
+            @AuthenticationPrincipal CustomUserDetails authUser) throws ApiException {
+        return new ApiResponse<>(syncService.syncSemiProduct(request, authUser));
+    }
 }

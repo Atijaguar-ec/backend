@@ -13,4 +13,5 @@
 | `GET` | `/api/public/ext/delivery-receipt/{id}` | Público sin login solo si `enableDeliveryReceipt && enablePublicDeliveryReceipt` (`403` en caso contrario; sin PII) | `ExtIntakeAndCancellationTest`, `ExtApiAuthTest` |
 | `GET` | `/api/ext/whisp/plots/{plotId}/analysis` | Miembro activo de la empresa dueña del predio | `ExtIntakeAndCancellationTest` |
 | `POST` | `/api/ext/whisp/plots/{plotId}/analysis` | Miembro activo de la empresa dueña del predio | `ExtIntakeAndCancellationTest` |
-| `POST` | `/api/ext/traceability/processing-sync` | Miembro/cuenta M2M de la empresa de `processingAction` + `Idempotency-Key` | `ExtIntakeAndCancellationTest` |
+| `POST` | `/api/ext/traceability/processing-sync` | Miembro/cuenta M2M de la empresa de `processingAction` + `Idempotency-Key` | `ExtProcessingSyncTest`, `ExtIntakeAndCancellationTest` |
+| `POST` | `/api/ext/traceability/semi-product-sync` | Miembro/cuenta M2M de la empresa propietaria (auto-enlace idempotente a cadena de valor y acción) | `ExtProcessingSyncTest` |
