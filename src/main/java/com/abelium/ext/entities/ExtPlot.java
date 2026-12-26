@@ -25,6 +25,18 @@ public class ExtPlot {
     @Column(name = "dpa_code", length = 16)
     private String dpaCode;
 
+    @Column(name = "cocoa_variety", length = 64)
+    private String cocoaVariety;
+
+    @Column(name = "certification_type_id")
+    private Long certificationTypeId;
+
+    @Column(name = "certification_code", length = 128)
+    private String certificationCode;
+
+    @Column(name = "certification_label", length = 255)
+    private String certificationLabel;
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt = Instant.now();
 
@@ -66,5 +78,37 @@ public class ExtPlot {
 
     public void setUpdatedAt(Instant updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public String getCocoaVariety() {
+        return cocoaVariety;
+    }
+
+    public void setCocoaVariety(String cocoaVariety) {
+        this.cocoaVariety = cocoaVariety;
+    }
+
+    public Long getCertificationTypeId() {
+        return certificationTypeId;
+    }
+
+    public void setCertificationTypeId(Long certificationTypeId) {
+        this.certificationTypeId = certificationTypeId;
+    }
+
+    public String getCertificationCode() {
+        return certificationCode;
+    }
+
+    public void setCertificationCode(String certificationCode) {
+        this.certificationCode = certificationCode;
+    }
+
+    public String getCertificationLabel() {
+        return certificationLabel;
+    }
+
+    public void setCertificationLabel(String certificationLabel) {
+        this.certificationLabel = certificationLabel;
     }
 }

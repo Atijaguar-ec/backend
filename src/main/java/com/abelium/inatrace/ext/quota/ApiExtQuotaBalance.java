@@ -1,5 +1,7 @@
 package com.abelium.inatrace.ext.quota;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import java.math.BigDecimal;
 
 public class ApiExtQuotaBalance {
@@ -111,5 +113,20 @@ public class ApiExtQuotaBalance {
 
     public void setExceeded(boolean exceeded) {
         this.exceeded = exceeded;
+    }
+
+    @JsonProperty("totalDelivered")
+    public BigDecimal getTotalDelivered() {
+        return deliveredQuantity;
+    }
+
+    @JsonProperty("isExceeded")
+    public boolean isExceededLegacyFlag() {
+        return exceeded;
+    }
+
+    @JsonProperty("isNearLimit")
+    public boolean isNearLimitLegacyFlag() {
+        return nearLimit;
     }
 }

@@ -15,3 +15,5 @@
 | `POST` | `/api/ext/whisp/plots/{plotId}/analysis` | Miembro activo de la empresa dueña del predio | `ExtIntakeAndCancellationTest` |
 | `POST` | `/api/ext/traceability/processing-sync` | Miembro/cuenta M2M de la empresa de `processingAction` + `Idempotency-Key` | `ExtProcessingSyncTest`, `ExtIntakeAndCancellationTest` |
 | `POST` | `/api/ext/traceability/semi-product-sync` | Miembro/cuenta M2M de la empresa propietaria (auto-enlace idempotente a cadena de valor y acción) | `ExtProcessingSyncTest` |
+| `POST` | `/api/ext/traceability/stock-order-adjust` | Miembro/cuenta M2M de la empresa propietaria (ajuste auditado de `totalQuantity`/`availableQuantity` sin SQL directo) | `ExtProcessingSyncTest` |
+| `POST` | `/api/ext/traceability/stock-order-void` | Miembro/cuenta M2M de la empresa propietaria (anulación de sub-lotes `lotBase`/`lotBase-*` con marca en `ext_stock_order`) | `ExtProcessingSyncTest` |

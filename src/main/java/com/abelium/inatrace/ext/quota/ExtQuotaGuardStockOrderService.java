@@ -13,11 +13,15 @@ import com.abelium.inatrace.components.facility.FacilityService;
 import com.abelium.inatrace.components.product.FinalProductService;
 import com.abelium.inatrace.components.stockorder.StockOrderService;
 import com.abelium.inatrace.components.stockorder.api.ApiStockOrder;
+import com.abelium.inatrace.components.stockorder.api.ApiStockOrderLocation;
 import com.abelium.inatrace.db.entities.common.Plot;
 import com.abelium.inatrace.db.entities.common.UserCustomer;
 import com.abelium.inatrace.db.entities.facility.Facility;
 import com.abelium.inatrace.db.entities.processingorder.ProcessingOrder;
+import com.abelium.inatrace.db.entities.stockorder.StockOrder;
 import com.abelium.inatrace.db.entities.stockorder.enums.OrderType;
+import com.abelium.inatrace.ext.intake.ExtLegacyIntakeContext;
+import com.abelium.inatrace.ext.receipt.ExtDeliveryReceiptService;
 import com.abelium.inatrace.ext.settings.ApiExtCompanySettings;
 import com.abelium.inatrace.ext.settings.ExtCompanySettingsService;
 import com.abelium.inatrace.security.service.CustomUserDetails;
@@ -30,11 +34,13 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 
 /**
  * Pattern P1 — Restricted 1-method {@code @Primary} guard over {@link StockOrderService}.
- * Ensures direct calls to {@code PUT /api/chain/stock-order} or {@code bulk-purchase} cannot
- * bypass annual plot quota or mandatory registered plot rules.
+ * Ensures direct calls to {@code PUT /api/chain/stock-order} (including Fortaleza del Valle ERP/scale
+ * integration payloads with root {@code parcelLot}, {@code variety} and {@code comments} fiscal key)
+ * enforce mandatory registered plots, annual plot quota, ERP fiscal idempotency and sequential receipts.
  */
 @Lazy
 @Primary
@@ -45,6 +51,7 @@ public class ExtQuotaGuardStockOrderService extends StockOrderService {
     private final FacilityService guardFacilityService;
     private final ExtCompanySettingsService extSettingsService;
     private final ExtQuotaBalanceService extQuotaBalanceService;
+    private final ExtDeliveryReceiptService extReceiptService;
 
     public ExtQuotaGuardStockOrderService(FacilityService facilityService,
                                           ProcessingEvidenceFieldService procEvidenceFieldService,
@@ -55,12 +62,14 @@ public class ExtQuotaGuardStockOrderService extends StockOrderService {
                                           CompanyQueries companyQueries,
                                           MessageSource messageSource,
                                           ExtCompanySettingsService extSettingsService,
-                                          ExtQuotaBalanceService extQuotaBalanceService) {
+                                          ExtQuotaBalanceService extQuotaBalanceService,
+                                          ExtDeliveryReceiptService extReceiptService) {
         super(facilityService, procEvidenceFieldService, procEvidenceTypeService,
                 semiProductService, finalProductService, currencyService, companyQueries, messageSource);
         this.guardFacilityService = facilityService;
         this.extSettingsService = extSettingsService;
         this.extQuotaBalanceService = extQuotaBalanceService;
+        this.extReceiptService = extReceiptService;
     }
 
     @Override
@@ -77,21 +86,76 @@ public class ExtQuotaGuardStockOrderService extends StockOrderService {
 
             Facility facility = guardFacilityService.fetchFacility(apiStockOrder.getFacility().getId());
             Long companyId = facility.getCompany().getId();
+
+            // 1) ERP Fiscal Key Idempotency (LC:...|CA:...|ERP:...): avoid duplicate weighing on retries
+            if (apiStockOrder.getId() == null
+                    && apiStockOrder.getComments() != null
+                    && apiStockOrder.getComments().contains("ERP:")) {
+                String canonicalComments = apiStockOrder.getComments().trim();
+                List<StockOrder> existing = em.createQuery(
+                                "SELECT so FROM StockOrder so LEFT JOIN ExtStockOrder eso ON eso.stockOrderId = so.id "
+                                        + "WHERE so.company.id = :companyId "
+                                        + "AND so.orderType = :orderType "
+                                        + "AND so.comments = :comments "
+                                        + "AND eso.canceledAt IS NULL "
+                                        + "AND (so.isAvailable IS NULL OR so.isAvailable = true)",
+                                StockOrder.class)
+                        .setParameter("companyId", companyId)
+                        .setParameter("orderType", OrderType.PURCHASE_ORDER)
+                        .setParameter("comments", canonicalComments)
+                        .setMaxResults(1)
+                        .getResultList();
+                if (!existing.isEmpty()) {
+                    ApiBaseEntity replay = new ApiBaseEntity();
+                    replay.setId(existing.get(0).getId());
+                    return replay;
+                }
+            }
+
             ApiExtCompanySettings settings = extSettingsService.loadSettingsInternal(companyId);
+            ExtLegacyIntakeContext.LegacyIntakeMetadata legacyMeta = ExtLegacyIntakeContext.current();
+
+            LocalDate today = LocalDate.now();
+            if (Boolean.TRUE.equals(settings.getLockDeliveryDateToToday())) {
+                if (apiStockOrder.getDeliveryTime() != null && !today.equals(apiStockOrder.getDeliveryTime())) {
+                    throw new ApiException(ApiStatus.VALIDATION_ERROR,
+                            "Delivery date is locked to today (" + today + ") by company policy");
+                }
+                apiStockOrder.setDeliveryTime(today);
+                if (apiStockOrder.getProductionDate() == null) {
+                    apiStockOrder.setProductionDate(today);
+                }
+            }
 
             boolean requirePlot = Boolean.FALSE.equals(settings.getParcelLotFreeText());
             boolean quotaEnabled = Boolean.TRUE.equals(settings.getEnableQuotaBalance());
+            boolean hasLegacyMeta = legacyMeta != null;
+            boolean receiptEnabled = Boolean.TRUE.equals(settings.getEnableDeliveryReceipt());
 
-            if (requirePlot || quotaEnabled) {
-                String pinOrParcel = apiStockOrder.getProductionLocation() != null
-                        ? apiStockOrder.getProductionLocation().getPinName()
-                        : null;
+            if (requirePlot || quotaEnabled || hasLegacyMeta || receiptEnabled) {
+                String pinOrParcel = legacyMeta != null && legacyMeta.parcelLot() != null
+                        ? legacyMeta.parcelLot()
+                        : (apiStockOrder.getProductionLocation() != null
+                                ? apiStockOrder.getProductionLocation().getPinName()
+                                : null);
+                Long explicitPlotId = legacyMeta != null ? legacyMeta.plotId() : null;
+
                 UserCustomer farmer = apiStockOrder.getProducerUserCustomer() != null
                         && apiStockOrder.getProducerUserCustomer().getId() != null
                         ? em.find(UserCustomer.class, apiStockOrder.getProducerUserCustomer().getId())
                         : null;
 
-                Plot resolvedPlot = extQuotaBalanceService.resolveFarmerPlot(farmer, pinOrParcel, null, requirePlot);
+                Plot resolvedPlot = extQuotaBalanceService.resolveFarmerPlot(
+                        farmer, pinOrParcel, explicitPlotId, requirePlot);
+                String effectiveParcelLot = resolvedPlot != null ? resolvedPlot.getPlotName() : pinOrParcel;
+                if (effectiveParcelLot != null && !effectiveParcelLot.isBlank()) {
+                    ApiStockOrderLocation loc = apiStockOrder.getProductionLocation() != null
+                            ? apiStockOrder.getProductionLocation()
+                            : new ApiStockOrderLocation();
+                    loc.setPinName(effectiveParcelLot);
+                    apiStockOrder.setProductionLocation(loc);
+                }
+
                 LocalDate refDate = apiStockOrder.getProductionDate() != null
                         ? apiStockOrder.getProductionDate()
                         : (apiStockOrder.getDeliveryTime() != null ? apiStockOrder.getDeliveryTime() : LocalDate.now());
@@ -107,20 +171,36 @@ public class ExtQuotaGuardStockOrderService extends StockOrderService {
                         companyId, resolvedPlot, refDate.getYear(), requestedQty, apiStockOrder.getId(), settings);
 
                 ApiBaseEntity saved = super.createOrUpdateStockOrder(apiStockOrder, user, processingOrder, checkCompanyEnrolment);
-                if (resolvedPlot != null) {
-                    ExtStockOrder lateral = em.find(ExtStockOrder.class, saved.getId());
-                    if (lateral == null) {
-                        lateral = new ExtStockOrder();
-                        lateral.setStockOrderId(saved.getId());
-                        lateral.setPlotId(resolvedPlot.getId());
-                        lateral.setParcelLot(resolvedPlot.getPlotName());
-                        lateral.setQuotaYear(refDate.getYear());
-                        em.persist(lateral);
-                    } else {
-                        lateral.setPlotId(resolvedPlot.getId());
-                        lateral.setParcelLot(resolvedPlot.getPlotName());
-                        lateral.setQuotaYear(refDate.getYear());
-                    }
+
+                ExtStockOrder lateral = em.find(ExtStockOrder.class, saved.getId());
+                boolean isNewLateral = (lateral == null);
+                if (isNewLateral) {
+                    lateral = new ExtStockOrder();
+                    lateral.setStockOrderId(saved.getId());
+                }
+                if (resolvedPlot != null || explicitPlotId != null) {
+                    lateral.setPlotId(resolvedPlot != null ? resolvedPlot.getId() : explicitPlotId);
+                }
+                if (effectiveParcelLot != null && !effectiveParcelLot.isBlank()) {
+                    lateral.setParcelLot(effectiveParcelLot);
+                }
+                if (legacyMeta != null && legacyMeta.varietyCode() != null) {
+                    lateral.setVarietyCode(legacyMeta.varietyCode());
+                }
+                if (legacyMeta != null && legacyMeta.moisturePercentage() != null) {
+                    lateral.setMoisturePercentage(legacyMeta.moisturePercentage());
+                }
+                lateral.setQuotaYear(refDate.getYear());
+
+                if (receiptEnabled && (lateral.getReceiptNumber() == null || lateral.getReceiptNumber().isBlank())) {
+                    String prefix = settings.getReceiptPrefix() != null && !settings.getReceiptPrefix().isBlank()
+                            ? settings.getReceiptPrefix()
+                            : "REC";
+                    lateral.setReceiptNumber(extReceiptService.allocateNextReceiptNumber(companyId, refDate.getYear(), prefix));
+                }
+
+                if (isNewLateral) {
+                    em.persist(lateral);
                 }
                 return saved;
             }

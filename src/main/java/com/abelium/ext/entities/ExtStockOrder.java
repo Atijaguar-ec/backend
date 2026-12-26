@@ -28,8 +28,14 @@ public class ExtStockOrder {
     @Column(name = "moisture_percentage", precision = 5, scale = 2)
     private BigDecimal moisturePercentage;
 
+    @Column(name = "moisture_weight_deduction", precision = 14, scale = 2)
+    private BigDecimal moistureWeightDeduction;
+
     @Column(name = "variety_code", length = 64)
     private String varietyCode;
+
+    @Column(name = "organic_certification", length = 255)
+    private String organicCertification;
 
     @Column(name = "receipt_number", length = 64)
     private String receiptNumber;
@@ -125,5 +131,21 @@ public class ExtStockOrder {
 
     public void setCanceledByUserId(Long canceledByUserId) {
         this.canceledByUserId = canceledByUserId;
+    }
+
+    public BigDecimal getMoistureWeightDeduction() {
+        return moistureWeightDeduction;
+    }
+
+    public void setMoistureWeightDeduction(BigDecimal moistureWeightDeduction) {
+        this.moistureWeightDeduction = moistureWeightDeduction;
+    }
+
+    public String getOrganicCertification() {
+        return organicCertification;
+    }
+
+    public void setOrganicCertification(String organicCertification) {
+        this.organicCertification = organicCertification;
     }
 }

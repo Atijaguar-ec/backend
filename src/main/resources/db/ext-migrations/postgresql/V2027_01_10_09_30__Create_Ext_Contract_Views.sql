@@ -59,8 +59,7 @@ SELECT
 FROM stockorder so
 LEFT JOIN measureunittype mut ON mut.id = so.measurementunittype_id
 LEFT JOIN ext_stock_order eso ON eso.stock_order_id = so.id
-WHERE eso.canceled_at IS NULL
-  AND COALESCE(so.isavailable, TRUE) = TRUE;
+WHERE eso.canceled_at IS NULL;
 
 CREATE OR REPLACE VIEW ext_views.v_lot_dag_edges AS
 SELECT

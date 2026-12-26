@@ -1,15 +1,20 @@
 # Reviewed route inventory for neutral extension module (@Profile("ext")).
 # Kept separate from docs/api-auth-coverage/routes.tsv so AgStack's vanilla ApiRouteInventoryTest
 # and upstream merges remain 100% conflict-free. Verified by ExtApiRouteInventoryTest.
+GET	/api/chain/stock-order/quota-balance	ExtQuotaController#getQuotaBalance
 GET	/api/ext/company/{id}/plots/{plotId}/metadata	ExtCompanySettingsController#getPlotMetadata
 GET	/api/ext/company/{id}/settings	ExtCompanySettingsController#getCompanySettings
 GET	/api/ext/stock-order/quota-balance	ExtQuotaController#getQuotaBalance
 GET	/api/ext/stock-order/{id}	ExtStockOrderController#getExtStockOrder
 GET	/api/ext/whisp/plots/{plotId}/analysis	ExtWhispController#getLatestPlotAnalysis
+GET	/api/public/delivery-receipt/{id}	ExtPublicDeliveryReceiptController#getPublicDeliveryReceipt
 GET	/api/public/ext/delivery-receipt/{id}	ExtPublicDeliveryReceiptController#getPublicDeliveryReceipt
+POST	/api/chain/stock-order/{id}/cancel	ExtStockOrderCancellationController#cancelStockOrder
 POST	/api/ext/stock-order/{id}/cancel	ExtStockOrderCancellationController#cancelStockOrder
 POST	/api/ext/traceability/processing-sync	ExtProcessingSyncController#syncProcessingOrder
 POST	/api/ext/traceability/semi-product-sync	ExtProcessingSyncController#syncSemiProduct
+POST	/api/ext/traceability/stock-order-adjust	ExtProcessingSyncController#adjustProcessingStockOrder
+POST	/api/ext/traceability/stock-order-void	ExtProcessingSyncController#voidProcessingStockOrders
 POST	/api/ext/whisp/plots/{plotId}/analysis	ExtWhispController#analyzePlot
 PUT	/api/ext/company/{id}/plots/{plotId}/metadata	ExtCompanySettingsController#upsertPlotMetadata
 PUT	/api/ext/company/{id}/settings	ExtCompanySettingsController#updateCompanySettings

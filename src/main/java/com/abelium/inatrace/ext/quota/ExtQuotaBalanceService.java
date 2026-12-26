@@ -110,10 +110,35 @@ public class ExtQuotaBalanceService extends ExtBaseService {
                                                 BigDecimal requestedQuantity,
                                                 Long excludeStockOrderId,
                                                 CustomUserDetails user) throws ApiException {
+        return queryQuotaBalance(companyId, plotId, null, null, year, requestedQuantity, excludeStockOrderId, user);
+    }
+
+    public ApiExtQuotaBalance queryQuotaBalance(Long companyId,
+                                                Long plotId,
+                                                Long farmerId,
+                                                String parcelLot,
+                                                Integer year,
+                                                BigDecimal requestedQuantity,
+                                                Long excludeStockOrderId,
+                                                CustomUserDetails user) throws ApiException {
         Company company = fetchEntity(companyId, Company.class);
         PermissionsUtil.checkUserIfCompanyEnrolled(company.getUsers().stream().toList(), user);
-        Plot plot = fetchEntity(plotId, Plot.class);
-        if (plot.getFarmer() == null || plot.getFarmer().getCompany() == null
+
+        Plot plot;
+        if (plotId != null) {
+            plot = fetchEntity(plotId, Plot.class);
+        } else if (farmerId != null) {
+            UserCustomer farmer = fetchEntity(farmerId, UserCustomer.class);
+            if (farmer.getCompany() == null || !companyId.equals(farmer.getCompany().getId())) {
+                throw new ApiException(ApiStatus.UNAUTHORIZED, "Farmer does not belong to company");
+            }
+            plot = resolveFarmerPlot(farmer, parcelLot, null, true);
+        } else {
+            throw new ApiException(ApiStatus.INVALID_REQUEST,
+                    "Either plotId or (farmerId and parcelLot) must be provided");
+        }
+
+        if (plot == null || plot.getFarmer() == null || plot.getFarmer().getCompany() == null
                 || !companyId.equals(plot.getFarmer().getCompany().getId())) {
             throw new ApiException(ApiStatus.UNAUTHORIZED, "Plot does not belong to company");
         }

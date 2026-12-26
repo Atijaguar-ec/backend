@@ -3,6 +3,7 @@ package com.abelium.inatrace.ext;
 import com.abelium.inatrace.INATraceBackendApplication;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -40,6 +41,29 @@ class ExtSchemaValidationTest {
         }
     }
 
+    @Test
+    @Timeout(180)
+    @EnabledIfEnvironmentVariable(named = "EXT_EXTERNAL_PG_URL", matches = ".+")
+    void validateExternalPostgreSqlSchema() throws Exception {
+        String url = System.getenv("EXT_EXTERNAL_PG_URL");
+        String user = System.getenv().getOrDefault("EXT_EXTERNAL_PG_USER", "inatrace");
+        String pass = System.getenv().getOrDefault("EXT_EXTERNAL_PG_PASSWORD", "inatrace");
+        String ddlMode = System.getenv().getOrDefault("EXT_EXTERNAL_DDL_MODE", "validate");
+        String locations = "classpath:com/abelium/inatrace/db/migrations,"
+                + "classpath:/db/migrations/postgresql,classpath:/db/migrations/common,"
+                + "classpath:/db/ext-migrations/postgresql";
+
+        try (ConfigurableApplicationContext ctx = startContext(
+                url, user, pass,
+                "com.abelium.inatrace.configuration.CustomPostgreSQLDialect", "true",
+                ddlMode, "true", locations)) {
+            DataSource ds = ctx.getBean(DataSource.class);
+            assertEquals(ddlMode, ctx.getEnvironment().getProperty("spring.jpa.hibernate.ddl-auto"));
+            assertTrue(queryCount(ds, "SELECT COUNT(*) FROM ext_views.v_company_settings") >= 0);
+            assertTrue(queryCount(ds, "SELECT COUNT(*) FROM ext_views.v_active_stock_orders") >= 0);
+        }
+    }
+
     private void verifyOnPostgreSql18() throws Exception {
         String locations = "classpath:com/abelium/inatrace/db/migrations,"
                 + "classpath:/db/migrations/postgresql,classpath:/db/migrations/common,"
@@ -58,7 +82,14 @@ class ExtSchemaValidationTest {
                 assertTrue(queryCount(ds, "SELECT COUNT(*) FROM ext_views.v_active_stock_orders") >= 0);
                 assertTrue(queryCount(ds, "SELECT COUNT(*) FROM ext_views.v_lot_dag_edges") >= 0);
                 assertTrue(queryCount(ds, "SELECT COUNT(*) FROM ext_views.v_farmer_plots_geo") >= 0);
+                assertTrue(queryCount(ds, "SELECT COUNT(*) FROM ext_views.v_auth_user_companies") >= 0);
+                assertTrue(queryCount(ds, "SELECT COUNT(*) FROM ext_views.v_integration_deliveries") >= 0);
+                assertTrue(queryCount(ds, "SELECT COUNT(*) FROM ext_views.v_integration_shipments") >= 0);
+                assertTrue(queryCount(ds, "SELECT COUNT(*) FROM ext_views.v_integration_deletions") >= 0);
                 assertTrue(queryCount(ds, "SELECT COUNT(*) FROM bi.v_cacao_deliveries") >= 0);
+                assertTrue(queryCount(ds, "SELECT COUNT(*) FROM bi.rpt_cacao_agrocalidad_guia") >= 0);
+                assertTrue(queryCount(ds, "SELECT COUNT(*) FROM bi.rpt_cacao_compras_certificadas") >= 0);
+                assertTrue(queryCount(ds, "SELECT COUNT(*) FROM bi.rpt_cacao_beneficio_fortaleza") >= 0);
             }
 
             try (ConfigurableApplicationContext ctx = startContext(

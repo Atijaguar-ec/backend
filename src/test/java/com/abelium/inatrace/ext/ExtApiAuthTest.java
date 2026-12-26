@@ -95,6 +95,9 @@ class ExtApiAuthTest extends AbstractDatabaseIntegrationTest {
         mockMvc.perform(get("/v3/api-docs")).andExpect(status().isUnauthorized());
         mockMvc.perform(get("/swagger-ui.html")).andExpect(status().isUnauthorized());
 
+        // 2b) Health endpoint stays open for Docker/Nginx/local probes even in PROD Keycloak mode
+        mockMvc.perform(get("/actuator/health")).andExpect(status().isOk());
+
         // 3) Public QR endpoint remains open without authentication (returns 404 for unknown ID, never 401/403)
         mockMvc.perform(get("/api/public/ext/delivery-receipt/999999999"))
                 .andExpect(status().isNotFound());

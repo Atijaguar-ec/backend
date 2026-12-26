@@ -86,7 +86,14 @@ public class ExtKeycloakSecurityConfig {
         JwtDecoder jwtDecoder = jwtDecoderProvider.getIfAvailable(this::resolveDefaultJwtDecoder);
 
         http
-                .securityMatcher("/api/**", "/v3/**", "/swagger-ui.html", "/swagger-ui/**", "/error")
+                .securityMatcher(
+                        "/api/**",
+                        "/v3/**",
+                        "/swagger-ui.html",
+                        "/swagger-ui/**",
+                        "/actuator/health",
+                        "/actuator/health/**",
+                        "/error")
                 .cors(Customizer.withDefaults())
                 .sessionManagement(smc -> smc.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(AbstractHttpConfigurer::disable)
@@ -100,6 +107,7 @@ public class ExtKeycloakSecurityConfig {
                     } else {
                         auth.requestMatchers(SWAGGER_PATHS).permitAll();
                     }
+                    auth.requestMatchers("/actuator/health", "/actuator/health/**").permitAll();
                     auth.requestMatchers("/api/public/**", "/error").permitAll();
                     auth.anyRequest().authenticated();
                 })

@@ -1,6 +1,7 @@
 package com.abelium.inatrace.ext.traceability;
 
 import com.abelium.ext.entities.ExtProcessingSyncLedger;
+import com.abelium.ext.entities.ExtStockOrder;
 import com.abelium.inatrace.api.ApiBaseEntity;
 import com.abelium.inatrace.api.ApiStatus;
 import com.abelium.inatrace.api.errors.ApiException;
@@ -33,8 +34,10 @@ import jakarta.transaction.Transactional;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -201,6 +204,124 @@ public class ExtProcessingSyncService extends ExtBaseService {
 
         em.flush();
         return new ApiExtSemiProductSyncResponse(semiProduct.getId(), semiProduct.getName(), created, linkedToAction);
+    }
+
+    @Transactional(rollbackOn = ApiException.class)
+    public ApiExtStockOrderAdjustResponse adjustProcessingStockOrder(ApiExtStockOrderAdjustRequest request,
+                                                                     CustomUserDetails user) throws ApiException {
+        if (request == null || request.getInternalLotNumber() == null || request.getInternalLotNumber().isBlank()) {
+            throw new ApiException(ApiStatus.INVALID_REQUEST, "internalLotNumber is required");
+        }
+        if (request.getDeltaQuantity() == null) {
+            throw new ApiException(ApiStatus.INVALID_REQUEST, "deltaQuantity is required");
+        }
+
+        Company company = resolveAuthorizedCompany(request.getCompanyId(), user);
+        String lotNumber = request.getInternalLotNumber().trim();
+
+        List<StockOrder> matches = em.createQuery(
+                        "SELECT so FROM StockOrder so "
+                                + "WHERE so.company.id = :cid "
+                                + "  AND so.orderType = :orderType "
+                                + "  AND so.internalLotNumber = :lotNumber "
+                                + "ORDER BY so.id DESC",
+                        StockOrder.class)
+                .setParameter("cid", company.getId())
+                .setParameter("orderType", OrderType.PROCESSING_ORDER)
+                .setParameter("lotNumber", lotNumber)
+                .getResultList();
+
+        if (matches.isEmpty()) {
+            throw new ApiException(ApiStatus.NOT_FOUND,
+                    "Processing sub-lot not found in Core for lot number: " + lotNumber);
+        }
+
+        StockOrder subLot = matches.get(0);
+        BigDecimal currentTotal = subLot.getTotalQuantity() != null ? subLot.getTotalQuantity() : BigDecimal.ZERO;
+        BigDecimal currentFulfilled = subLot.getFulfilledQuantity() != null ? subLot.getFulfilledQuantity() : currentTotal;
+        BigDecimal currentAvailable = subLot.getAvailableQuantity() != null ? subLot.getAvailableQuantity() : BigDecimal.ZERO;
+        BigDecimal delta = request.getDeltaQuantity();
+
+        BigDecimal newTotal = currentTotal.add(delta);
+        BigDecimal newFulfilled = currentFulfilled.add(delta);
+        BigDecimal newAvailable = currentAvailable.add(delta);
+        if (newTotal.compareTo(BigDecimal.ZERO) < 0 || newAvailable.compareTo(BigDecimal.ZERO) < 0) {
+            throw new ApiException(ApiStatus.VALIDATION_ERROR,
+                    "Adjustment would leave sub-lot " + lotNumber + " with negative quantity ("
+                            + newTotal + " total, " + newAvailable + " available)");
+        }
+
+        subLot.setTotalQuantity(newTotal);
+        subLot.setFulfilledQuantity(newFulfilled.compareTo(BigDecimal.ZERO) < 0 ? BigDecimal.ZERO : newFulfilled);
+        subLot.setAvailableQuantity(newAvailable);
+        if (request.getAuditNote() != null && !request.getAuditNote().isBlank()) {
+            String existingComments = subLot.getComments() != null ? subLot.getComments() : "";
+            subLot.setComments(existingComments + request.getAuditNote());
+        }
+        em.flush();
+
+        return new ApiExtStockOrderAdjustResponse(subLot.getId(), lotNumber, currentTotal, delta, newTotal);
+    }
+
+    @Transactional(rollbackOn = ApiException.class)
+    public ApiExtStockOrderVoidResponse voidProcessingStockOrders(ApiExtStockOrderVoidRequest request,
+                                                                  CustomUserDetails user) throws ApiException {
+        if (request == null || request.getLotBase() == null || request.getLotBase().isBlank()) {
+            throw new ApiException(ApiStatus.INVALID_REQUEST, "lotBase is required");
+        }
+        if (request.getReason() == null || request.getReason().isBlank()) {
+            throw new ApiException(ApiStatus.INVALID_REQUEST, "reason is required");
+        }
+
+        Company company = resolveAuthorizedCompany(request.getCompanyId(), user);
+        String lotBase = request.getLotBase().trim();
+        String reason = request.getReason().trim();
+        String auditNote = request.getAuditNote();
+        Long canceledByUserId = user != null ? user.getUserId() : null;
+        Instant now = Instant.now();
+
+        List<StockOrder> subLots = em.createQuery(
+                        "SELECT so FROM StockOrder so "
+                                + "WHERE so.company.id = :cid "
+                                + "  AND so.orderType = :orderType "
+                                + "  AND (so.internalLotNumber = :lotBase OR so.internalLotNumber LIKE :lotPattern) "
+                                + "ORDER BY so.id ASC",
+                        StockOrder.class)
+                .setParameter("cid", company.getId())
+                .setParameter("orderType", OrderType.PROCESSING_ORDER)
+                .setParameter("lotBase", lotBase)
+                .setParameter("lotPattern", lotBase + "-%")
+                .getResultList();
+
+        List<Long> voidedIds = new ArrayList<>();
+        for (StockOrder subLot : subLots) {
+            subLot.setTotalQuantity(BigDecimal.ZERO);
+            subLot.setFulfilledQuantity(BigDecimal.ZERO);
+            subLot.setAvailableQuantity(BigDecimal.ZERO);
+            subLot.setAvailable(Boolean.FALSE);
+            if (auditNote != null && !auditNote.isBlank()) {
+                String existingComments = subLot.getComments() != null ? subLot.getComments() : "";
+                subLot.setComments(existingComments + auditNote);
+            }
+
+            ExtStockOrder ext = em.find(ExtStockOrder.class, subLot.getId());
+            if (ext == null) {
+                ext = new ExtStockOrder();
+                ext.setStockOrderId(subLot.getId());
+                ext.setCanceledAt(now);
+                ext.setCancellationReason(reason);
+                ext.setCanceledByUserId(canceledByUserId);
+                em.persist(ext);
+            } else {
+                ext.setCanceledAt(now);
+                ext.setCancellationReason(reason);
+                ext.setCanceledByUserId(canceledByUserId);
+            }
+            voidedIds.add(subLot.getId());
+        }
+        em.flush();
+
+        return new ApiExtStockOrderVoidResponse(lotBase, voidedIds.size(), voidedIds);
     }
 
     private ProcessingAction resolveProcessingAction(ApiProcessingOrder payload, CustomUserDetails user) throws ApiException {

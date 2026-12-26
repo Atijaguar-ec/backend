@@ -1,5 +1,8 @@
 package com.abelium.inatrace.ext;
 
+import com.abelium.ext.entities.ExtStockOrder;
+import com.abelium.inatrace.api.ApiStatus;
+import com.abelium.inatrace.api.errors.ApiException;
 import com.abelium.inatrace.components.processingaction.api.ApiProcessingAction;
 import com.abelium.inatrace.components.processingorder.api.ApiProcessingOrder;
 import com.abelium.inatrace.components.stockorder.api.ApiStockOrder;
@@ -26,6 +29,10 @@ import com.abelium.inatrace.db.entities.value_chain.enums.ValueChainStatus;
 import com.abelium.inatrace.ext.traceability.ApiExtProcessingSyncResponse;
 import com.abelium.inatrace.ext.traceability.ApiExtSemiProductSyncRequest;
 import com.abelium.inatrace.ext.traceability.ApiExtSemiProductSyncResponse;
+import com.abelium.inatrace.ext.traceability.ApiExtStockOrderAdjustRequest;
+import com.abelium.inatrace.ext.traceability.ApiExtStockOrderAdjustResponse;
+import com.abelium.inatrace.ext.traceability.ApiExtStockOrderVoidRequest;
+import com.abelium.inatrace.ext.traceability.ApiExtStockOrderVoidResponse;
 import com.abelium.inatrace.ext.traceability.ExtProcessingSyncService;
 import com.abelium.inatrace.security.service.CustomUserDetails;
 import com.abelium.inatrace.support.AbstractDatabaseIntegrationTest;
@@ -52,6 +59,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -253,5 +261,58 @@ class ExtProcessingSyncTest extends AbstractDatabaseIntegrationTest {
         assertTrue(secondSync.isDuplicate());
         assertEquals(firstSync.getProcessingOrderId(), secondSync.getProcessingOrderId());
         assertEquals(0, new BigDecimal("20.00").compareTo(em.find(StockOrder.class, sourceLot.getId()).getAvailableQuantity()));
+
+        // 4) Audited sub-lot adjustment (positive delta) and negative rejection guard
+        ApiExtStockOrderAdjustRequest adjustUp = new ApiExtStockOrderAdjustRequest();
+        adjustUp.setCompanyId(company.getId());
+        adjustUp.setInternalLotNumber("504-2");
+        adjustUp.setDeltaQuantity(new BigDecimal("15.00"));
+        adjustUp.setAuditNote(" | [ADJUST] +15.00 lbs");
+        ApiExtStockOrderAdjustResponse adjusted = syncService.adjustProcessingStockOrder(adjustUp, principal);
+        assertEquals(0, new BigDecimal("380.00").compareTo(adjusted.getPreviousQuantity()));
+        assertEquals(0, new BigDecimal("395.00").compareTo(adjusted.getNewQuantity()));
+        assertTrue(em.find(StockOrder.class, adjusted.getStockOrderId()).getComments().contains("[ADJUST]"));
+
+        ApiExtStockOrderAdjustRequest adjustTooLow = new ApiExtStockOrderAdjustRequest();
+        adjustTooLow.setCompanyId(company.getId());
+        adjustTooLow.setInternalLotNumber("504-2");
+        adjustTooLow.setDeltaQuantity(new BigDecimal("-999.00"));
+        ApiException negEx = assertThrows(ApiException.class,
+                () -> syncService.adjustProcessingStockOrder(adjustTooLow, principal));
+        assertEquals(ApiStatus.VALIDATION_ERROR, negEx.getApiStatus());
+
+        // 5) Audited void across lotBase and lotBase-* sub-lots records ExtStockOrder cancellation
+        StockOrder baseLot = new StockOrder();
+        baseLot.setCreatedBy(operator);
+        baseLot.setCompany(company);
+        baseLot.setFacility(facility);
+        baseLot.setSemiProduct(sizeSp);
+        baseLot.setMeasurementUnitType(lbs);
+        baseLot.setOrderType(OrderType.PROCESSING_ORDER);
+        baseLot.setInternalLotNumber("504");
+        baseLot.setTotalQuantity(new BigDecimal("100.00"));
+        baseLot.setFulfilledQuantity(new BigDecimal("100.00"));
+        baseLot.setAvailableQuantity(new BigDecimal("100.00"));
+        baseLot.setAvailable(Boolean.TRUE);
+        em.persist(baseLot);
+        em.flush();
+
+        ApiExtStockOrderVoidRequest voidReq = new ApiExtStockOrderVoidRequest();
+        voidReq.setCompanyId(company.getId());
+        voidReq.setLotBase("504");
+        voidReq.setReason("Reclasificación solicitada por planta");
+        voidReq.setAuditNote(" | [VOID] Reclasificación");
+        ApiExtStockOrderVoidResponse voidResp = syncService.voidProcessingStockOrders(voidReq, principal);
+        assertTrue(voidResp.getVoidedCount() >= 2);
+        assertTrue(voidResp.getVoidedStockOrderIds().contains(baseLot.getId()));
+        assertTrue(voidResp.getVoidedStockOrderIds().contains(sourceLot.getId()));
+
+        StockOrder voidedBase = em.find(StockOrder.class, baseLot.getId());
+        assertEquals(Boolean.FALSE, voidedBase.getAvailable());
+        assertEquals(0, BigDecimal.ZERO.compareTo(voidedBase.getTotalQuantity()));
+        ExtStockOrder extCanceled = em.find(ExtStockOrder.class, baseLot.getId());
+        assertNotNull(extCanceled);
+        assertNotNull(extCanceled.getCanceledAt());
+        assertEquals("Reclasificación solicitada por planta", extCanceled.getCancellationReason());
     }
 }

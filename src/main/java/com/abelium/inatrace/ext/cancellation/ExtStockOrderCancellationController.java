@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @Profile("ext")
-@RequestMapping("/ext/stock-order")
+@RequestMapping({ "/ext/stock-order", "/chain/stock-order" })
 public class ExtStockOrderCancellationController {
 
     private final ExtStockOrderCancellationService cancellationService;

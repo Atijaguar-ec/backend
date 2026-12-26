@@ -44,4 +44,20 @@ public class ExtProcessingSyncController {
             @AuthenticationPrincipal CustomUserDetails authUser) throws ApiException {
         return new ApiResponse<>(syncService.syncSemiProduct(request, authUser));
     }
+
+    @PostMapping("/stock-order-adjust")
+    @Operation(summary = "Adjust quantity of a processing StockOrder sub-lot via audited Hibernate persistence.")
+    public ApiResponse<ApiExtStockOrderAdjustResponse> adjustProcessingStockOrder(
+            @Valid @RequestBody ApiExtStockOrderAdjustRequest request,
+            @AuthenticationPrincipal CustomUserDetails authUser) throws ApiException {
+        return new ApiResponse<>(syncService.adjustProcessingStockOrder(request, authUser));
+    }
+
+    @PostMapping("/stock-order-void")
+    @Operation(summary = "Void all processing StockOrder sub-lots derived from a base lot and record cancellation.")
+    public ApiResponse<ApiExtStockOrderVoidResponse> voidProcessingStockOrders(
+            @Valid @RequestBody ApiExtStockOrderVoidRequest request,
+            @AuthenticationPrincipal CustomUserDetails authUser) throws ApiException {
+        return new ApiResponse<>(syncService.voidProcessingStockOrders(request, authUser));
+    }
 }

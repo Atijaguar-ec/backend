@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @Profile("ext")
-@RequestMapping("/public/ext/delivery-receipt")
+@RequestMapping({ "/public/ext/delivery-receipt", "/public/delivery-receipt" })
 public class ExtPublicDeliveryReceiptController {
 
     private final ExtDeliveryReceiptService receiptService;
