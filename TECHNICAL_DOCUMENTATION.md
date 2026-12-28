@@ -1,5 +1,8 @@
 # INATrace Technical Documentation
 
+> [!IMPORTANT]
+> **Documento histórico del proyecto upstream (MySQL / JWT nativo).** Para la documentación técnica vigente de esta bifurcación (Java 17, Spring Boot 3.3.3, **PostgreSQL 16**, **Keycloak 26 OIDC**, Flyway `V1–V18`, Mieru Cacao, BI Gateway y workflows de producción), consulta [`agent-context.md`](agent-context.md). Para la línea **INATrace v3.0.0+** (`agstack_ec` / `ESPAM main`, Java 25, Spring Boot 4.1.3, PostgreSQL 18), consulta `v3/backend/` y `docs/designs/agstack-ec-v3-design-draft.md`.
+
 ## Introduction
 
 INATrace is a comprehensive supply chain traceability platform designed to provide transparency and accountability
